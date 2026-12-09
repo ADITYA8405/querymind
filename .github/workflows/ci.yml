@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        # Throwaway CI database server. The credentials below exist only inside
+        # this job and are not secrets. No Gemini key is configured; the test
+        # suite blocks real Gemini HTTP calls.
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: querymind_ci_admin
+          POSTGRES_PASSWORD: ci-only-throwaway-password
+          POSTGRES_DB: querymind_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U querymind_ci_admin -d querymind_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # The suite creates and drops its own querymind_ci_test database and
+      # throwaway roles; it never writes to DB_NAME itself.
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: querymind_ci
+      DB_USER: querymind_ci_admin
+      DB_PASSWORD: ci-only-throwaway-password
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run tests
+        run: python -m pytest -W error -q
+
+  javascript:
+    name: JavaScript tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Run tests
+        run: node --test "tests/js/*.test.mjs"

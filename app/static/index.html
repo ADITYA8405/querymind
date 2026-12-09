@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>QueryMind</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-5.3.9/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/css/querymind.css">
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body class="bg-body-tertiary">
+  <nav class="navbar border-bottom bg-body">
+    <div class="container-xl">
+      <span class="navbar-brand d-flex align-items-center gap-2 mb-0">
+        <img src="/static/img/favicon.svg" alt="" width="28" height="28">
+        <span class="fw-semibold">QueryMind</span>
+      </span>
+      <span class="d-flex align-items-center gap-2 small text-body-secondary">
+        <span class="badge rounded-pill bg-success-subtle border border-success-subtle text-success-emphasis">Read-only</span>
+        <span class="d-none d-lg-inline">Every query is reviewed before it runs</span>
+        <span id="user-area" class="d-flex align-items-center gap-2 ms-2 ps-2 border-start" hidden>
+          <span class="d-none d-sm-inline">Signed in as <span id="user-email" class="fw-semibold text-body"></span></span>
+          <button id="logout-button" type="button" class="btn btn-sm btn-outline-secondary">Sign out</button>
+        </span>
+      </span>
+    </div>
+  </nav>
+
+  <main class="container-xl py-4">
+    <noscript>
+      <div class="alert alert-warning">QueryMind needs JavaScript enabled in your browser.</div>
+    </noscript>
+
+    <div class="row g-4">
+      <div class="col-lg-8">
+
+        <!-- 1. Ask -->
+        <section class="card shadow-sm mb-4" aria-labelledby="ask-heading">
+          <div class="card-body">
+            <h1 id="ask-heading" class="h5 card-title mb-1">Ask a question about your data</h1>
+            <p class="text-body-secondary small mb-3">
+              QueryMind writes a SQL query for you to review. Nothing runs until you approve it.
+            </p>
+            <form id="ask-form" novalidate>
+              <label for="question" class="form-label visually-hidden">Question</label>
+              <textarea id="question" class="form-control" rows="3" maxlength="500" required
+                        placeholder="e.g. What are the 5 best-selling products by revenue?"
+                        aria-describedby="question-help question-count"></textarea>
+              <div class="d-flex justify-content-between gap-3 mt-1 small text-body-secondary">
+                <span id="question-help">3–500 characters<span class="d-none d-md-inline">. Press Ctrl+Enter (⌘+Enter on Mac) to submit</span>.</span>
+                <span id="question-count" class="text-nowrap" aria-live="off">0 / 500</span>
+              </div>
+
+              <div class="d-flex flex-wrap align-items-end gap-3 mt-3">
+                <div>
+                  <label for="row-limit" class="form-label small mb-1">Max rows</label>
+                  <input id="row-limit" class="form-control form-control-sm qm-limit" type="number"
+                         min="1" max="100" step="1" value="10" inputmode="numeric" required>
+                </div>
+                <div class="ms-auto d-flex gap-2">
+                  <button id="cancel-button" type="button" class="btn btn-outline-secondary" hidden>Cancel</button>
+                  <button id="ask-button" type="submit" class="btn btn-primary">
+                    <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
+                    <span class="qm-label">Generate SQL</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <div class="mt-3">
+              <span class="small text-body-secondary me-1">Try:</span>
+              <button type="button" class="btn btn-sm btn-link px-1 qm-example">Top 5 products by total revenue</button>
+              <button type="button" class="btn btn-sm btn-link px-1 qm-example">How many orders are in each status?</button>
+              <button type="button" class="btn btn-sm btn-link px-1 qm-example">Average review rating per product category</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Status and errors (screen readers hear updates) -->
+        <div id="status-area" class="mb-4" aria-live="polite"></div>
+
+        <!-- 2a. Clarification -->
+        <section id="clarification-card" class="card shadow-sm border-warning-subtle mb-4" aria-labelledby="clarification-heading" hidden>
+          <div class="card-header bg-warning-subtle text-warning-emphasis">
+            <h2 id="clarification-heading" class="h6 mb-0" tabindex="-1">QueryMind needs more detail</h2>
+          </div>
+          <div class="card-body">
+            <p id="clarification-question" class="fw-semibold mb-2"></p>
+            <p id="clarification-explanation" class="qm-model-text text-body-secondary small mb-3"></p>
+            <form id="clarification-form" novalidate>
+              <label for="revised-question" class="form-label small">Revise your question</label>
+              <textarea id="revised-question" class="form-control" rows="3" maxlength="500" required></textarea>
+              <div class="d-flex justify-content-end gap-2 mt-3">
+                <button id="clarification-dismiss" type="button" class="btn btn-outline-secondary">Dismiss</button>
+                <button id="clarification-submit" type="submit" class="btn btn-primary">Submit revised question</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- 2b. Proposal awaiting approval -->
+        <section id="proposal-card" class="card shadow-sm mb-4" aria-labelledby="proposal-heading" hidden>
+          <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <h2 id="proposal-heading" class="h6 mb-0 me-auto" tabindex="-1">Proposed query</h2>
+            <span id="proposal-state" class="badge text-bg-primary">Awaiting approval</span>
+          </div>
+          <div class="card-body">
+            <p class="small text-body-secondary mb-1">Question</p>
+            <p id="proposal-question" class="mb-3"></p>
+
+            <p class="small text-body-secondary mb-1">Explanation</p>
+            <p id="proposal-explanation" class="qm-model-text mb-3"></p>
+
+            <div class="d-flex align-items-center justify-content-between mb-1">
+              <span class="small text-body-secondary">SQL (exactly this runs if you approve)</span>
+              <button id="copy-sql" type="button" class="btn btn-sm btn-outline-secondary py-0">Copy SQL</button>
+            </div>
+            <pre id="proposal-sql" class="qm-sql mb-3"><code></code></pre>
+
+            <dl class="row small mb-0">
+              <dt class="col-sm-3 text-body-secondary fw-normal">Tables</dt>
+              <dd id="proposal-tables" class="col-sm-9 d-flex flex-wrap gap-1"></dd>
+              <dt class="col-sm-3 text-body-secondary fw-normal">Row limit</dt>
+              <dd class="col-sm-9"><span id="proposal-row-limit"></span> <span id="proposal-limit-note" class="text-body-secondary"></span></dd>
+              <dt class="col-sm-3 text-body-secondary fw-normal">Approval</dt>
+              <dd id="proposal-expiry" class="col-sm-9 mb-0"></dd>
+            </dl>
+          </div>
+          <div class="card-footer bg-body d-flex flex-wrap align-items-center gap-2">
+            <span class="small text-body-secondary me-auto">Runs once, read-only, with database time and row limits.</span>
+            <button id="discard-button" type="button" class="btn btn-outline-secondary">Discard</button>
+            <button id="approve-button" type="button" class="btn btn-success">
+              <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
+              <span class="qm-label">Approve and run</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 3. Results -->
+        <section id="results-card" class="card shadow-sm mb-4" aria-labelledby="results-heading" hidden>
+          <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <h2 id="results-heading" class="h6 mb-0 me-auto" tabindex="-1">Results</h2>
+            <span id="results-summary" class="small text-body-secondary"></span>
+          </div>
+          <div id="results-truncated" class="alert alert-info rounded-0 border-start-0 border-end-0 small mb-0 py-2" hidden></div>
+          <div id="results-empty" class="card-body text-center text-body-secondary py-5" hidden>
+            <p class="mb-1 fw-semibold">No rows</p>
+            <p class="small mb-0">The query ran successfully but returned no rows.</p>
+          </div>
+          <div id="results-table-wrap" class="table-responsive qm-results" tabindex="0" aria-label="Query results" hidden>
+            <table class="table table-sm table-striped table-hover align-middle mb-0">
+              <thead class="qm-sticky"><tr id="results-head"></tr></thead>
+              <tbody id="results-body"></tbody>
+            </table>
+          </div>
+          <!-- Chart foundation: filled by charts.js renderChart() once implemented. -->
+          <div id="chart-panel" class="card-body border-top" hidden></div>
+        </section>
+      </div>
+
+      <!-- History -->
+      <aside class="col-lg-4">
+        <section class="card shadow-sm qm-history-card" aria-labelledby="history-heading">
+          <div class="card-header d-flex align-items-center">
+            <h2 id="history-heading" class="h6 mb-0 me-auto">History</h2>
+            <button id="history-clear" type="button" class="btn btn-sm btn-link p-0" disabled>Clear</button>
+          </div>
+          <p class="small text-body-secondary px-3 pt-2 mb-0">This tab only. History is not saved and is cleared when you reload.</p>
+          <p id="history-empty" class="small text-body-secondary px-3 py-3 mb-0">No questions yet.</p>
+          <ol id="history-list" class="list-group list-group-flush qm-history"></ol>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="container-xl pb-4 small text-body-secondary">
+    QueryMind · SQL is generated by a language model, checked by the server, and runs only after your approval.
+  </footer>
+</body>
+</html>

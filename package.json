@@ -1,0 +1,9 @@
+{
+  "name": "querymind-ui-tests",
+  "private": true,
+  "description": "No dependencies. Only marks the browser modules as ES modules for Node's built-in test runner.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/js/*.test.mjs\""
+  }
+}

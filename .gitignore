@@ -1,0 +1,42 @@
+# Secrets: every environment file except the committed template.
+.env
+.env.*
+*.env
+!.env.example
+
+# Database backups, dumps and archives (they contain customer data).
+backups/
+*.dump
+*.pgdump
+*.backup
+*.bak
+*.sql.gz
+*.sql.bz2
+*.sql.xz
+*.sql.zst
+*.tar.gz
+*.tgz
+
+# Private keys and certificates.
+*.pem
+*.key
+*.p12
+
+# Python and tooling output.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# JavaScript tooling (tests use Node's built-in runner; no packages).
+node_modules/
+
+# Local logs and OS files.
+*.log
+.DS_Store

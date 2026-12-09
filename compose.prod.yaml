@@ -1,0 +1,123 @@
+# QueryMind production-style stack. See DEPLOYMENT.md.
+#
+# Always run with an explicit environment file, never the development .env:
+#
+#   docker compose -f compose.prod.yaml --env-file .env.production <command>
+#
+# from a shell with no development variables exported: exported shell
+# variables take precedence over the --env-file values (DEPLOYMENT.md).
+# OWNER_DB_USER, APP_DB_USER and QUERY_DB_USER must be querymind_owner,
+# querymind_app and querymind_readonly (the role scripts' fixed names).
+#
+# Not the development stack: docker-compose.yml runs only PostgreSQL for local
+# work and publishes it on 127.0.0.1:5433. Here PostgreSQL publishes no port at
+# all and is reachable only from the application over a private network.
+#
+# Nothing here runs migrations, role scripts or account creation: those are
+# explicit operator steps. No TLS is configured: the application listens on
+# plain HTTP, published on loopback only, for a TLS-terminating reverse proxy
+# added in a later step.
+
+name: querymind-prod
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME}
+      # The PostgreSQL administrator (superuser): role scripts and backups only.
+      # The application never receives this password.
+      POSTGRES_USER: ${DB_USER:?set DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - querymind_prod_pgdata:/var/lib/postgresql
+    networks:
+      - backend
+    # No "ports:": the database is never published on the host.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 60s  # time for a clean PostgreSQL shutdown checkpoint
+    shm_size: 256mb
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: querymind:prod
+    restart: unless-stopped
+    init: true  # small init as PID 1: forwards SIGTERM, reaps child processes
+    depends_on:
+      db:
+        condition: service_healthy
+        restart: false
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:?set DB_NAME}
+      # Names only (no passwords): the app checks that its roles are distinct
+      # from the administrator and the owner.
+      DB_USER: ${DB_USER:?set DB_USER}
+      OWNER_DB_USER: ${OWNER_DB_USER:?set OWNER_DB_USER}
+      # Runtime role (scripts/app_role.sql). Pool fixed at 5 + 5 for the
+      # image's single worker: at most 10 of querymind_app's CONNECTION LIMIT
+      # 20. (The query pool is fixed in code: 2 of querymind_readonly's 5.)
+      APP_DB_USER: ${APP_DB_USER:?set APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+      APP_DB_POOL_SIZE: "5"
+      APP_DB_MAX_OVERFLOW: "5"
+      # Read-only query role (scripts/readonly_role.sql).
+      QUERY_DB_USER: ${QUERY_DB_USER:?set QUERY_DB_USER}
+      QUERY_DB_PASSWORD: ${QUERY_DB_PASSWORD:?set QUERY_DB_PASSWORD}
+      QUERY_STATEMENT_TIMEOUT_MS: ${QUERY_STATEMENT_TIMEOUT_MS:-}
+      QUERY_WORK_MEM_KB: ${QUERY_WORK_MEM_KB:-}
+      QUERY_TEMP_FILE_LIMIT_KB: ${QUERY_TEMP_FILE_LIMIT_KB:-}
+      MAX_RESULT_ROWS: ${MAX_RESULT_ROWS:-}
+      # Gemini.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      # Approvals and sign-in.
+      QUERY_APPROVAL_SECRET: ${QUERY_APPROVAL_SECRET:?set QUERY_APPROVAL_SECRET}
+      QUERY_APPROVAL_TTL_SECONDS: ${QUERY_APPROVAL_TTL_SECONDS:-}
+      QUERYMIND_PUBLIC_ORIGIN: ${QUERYMIND_PUBLIC_ORIGIN:?set QUERYMIND_PUBLIC_ORIGIN}
+      QUERYMIND_AUTH_SECRET: ${QUERYMIND_AUTH_SECRET:?set QUERYMIND_AUTH_SECRET}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-}
+      SESSION_ABSOLUTE_HOURS: ${SESSION_ABSOLUTE_HOURS:-}
+      QUERYMIND_ENABLE_DOCS: "false"  # API docs are never exposed by this stack
+      # OWNER_DB_PASSWORD is deliberately absent: it is passed only to the
+      # one-off migration and account commands (DEPLOYMENT.md).
+    ports:
+      # Loopback only, for a reverse proxy on the same host. Plain HTTP.
+      - "127.0.0.1:${QUERYMIND_HTTP_PORT:-8080}:8000"
+    networks:
+      - backend   # PostgreSQL
+      - egress    # published port and outbound HTTPS to the Gemini API
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 30s  # > uvicorn --timeout-graceful-shutdown 20
+
+networks:
+  backend:
+    internal: true  # no route out of this network; not reachable from the host
+  egress: {}
+
+volumes:
+  # Compose prefixes the project name: the Docker volume is
+  # querymind-prod_querymind_prod_pgdata. "down -v" deletes it (the database).
+  querymind_prod_pgdata:

@@ -1,0 +1,98 @@
+/* QueryMind: small additions on top of Bootstrap 5. */
+
+.qm-limit {
+  width: 6rem;
+}
+
+/* Model-written text: shown as plain text, keeping its line breaks. */
+.qm-model-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qm-sql {
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  padding: 0.75rem 1rem;
+  max-height: 22rem;
+  overflow: auto;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qm-sql code {
+  color: var(--bs-body-color);
+}
+
+/* Results table: scrolls inside the card, header stays visible. */
+.qm-results {
+  max-height: 32rem;
+  overflow: auto;
+}
+
+.qm-sticky th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bs-body-bg);
+  box-shadow: inset 0 -1px 0 var(--bs-border-color);
+  white-space: nowrap;
+}
+
+/* Long values wrap between words; narrow screens scroll the table sideways
+   instead of splitting words. */
+.qm-results td {
+  max-width: 28rem;
+  min-width: 4rem;
+  overflow-wrap: break-word;
+}
+
+.qm-results .qm-rownum {
+  min-width: 0;
+  color: var(--bs-secondary-color);
+  width: 1%;
+  text-align: right;
+}
+
+.qm-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.qm-null {
+  color: var(--bs-secondary-color);
+  font-style: italic;
+  font-size: 0.8em;
+}
+
+.qm-json {
+  font-family: var(--bs-font-monospace);
+  font-size: 0.8em;
+}
+
+.qm-history {
+  max-height: 36rem;
+  overflow-y: auto;
+}
+
+.qm-history .qm-question {
+  overflow-wrap: anywhere;
+}
+
+.qm-history pre {
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10rem;
+  overflow: auto;
+}
+
+@media (min-width: 992px) {
+  .qm-history-card {
+    position: sticky;
+    top: 1rem;
+  }
+}

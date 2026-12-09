@@ -1,0 +1,41 @@
+# Deny by default: the build context contains only what the image needs.
+# The Dockerfile also COPYs these paths explicitly, so a mistake here cannot
+# pull in anything else.
+*
+
+!app/
+!migrations/
+!alembic.ini
+!requirements.txt
+
+# Never sent to the builder, even if they appear under an allowed directory.
+**/.env
+**/.env.*
+**/*.env
+**/.venv
+**/venv
+**/.git
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.coverage
+**/htmlcov
+**/node_modules
+**/backups
+**/*.dump
+**/*.pgdump
+**/*.backup
+**/*.bak
+**/*.sql.gz
+**/*.sql.bz2
+**/*.sql.xz
+**/*.sql.zst
+**/*.tar.gz
+**/*.tgz
+**/*.pem
+**/*.key
+**/*.p12
+**/*.log
+**/.DS_Store

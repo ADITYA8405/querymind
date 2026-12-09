@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Sign in · QueryMind</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-5.3.9/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/css/querymind.css">
+  <script type="module" src="/static/js/login.js"></script>
+</head>
+<body class="bg-body-tertiary">
+  <nav class="navbar border-bottom bg-body">
+    <div class="container-xl">
+      <span class="navbar-brand d-flex align-items-center gap-2 mb-0">
+        <img src="/static/img/favicon.svg" alt="" width="28" height="28">
+        <span class="fw-semibold">QueryMind</span>
+      </span>
+    </div>
+  </nav>
+
+  <main class="container py-5">
+    <noscript>
+      <div class="alert alert-warning">QueryMind needs JavaScript enabled in your browser.</div>
+    </noscript>
+    <div class="row justify-content-center">
+      <div class="col-sm-10 col-md-7 col-lg-5">
+        <section class="card shadow-sm" aria-labelledby="login-heading">
+          <div class="card-body p-4">
+            <h1 id="login-heading" class="h5 card-title mb-1">Sign in</h1>
+            <p class="text-body-secondary small mb-4">Accounts are created by your QueryMind administrator.</p>
+
+            <div id="login-status" aria-live="polite"></div>
+
+            <form id="login-form" novalidate>
+              <div class="mb-3">
+                <label for="email" class="form-label">Email</label>
+                <input id="email" class="form-control" type="email" autocomplete="username" maxlength="254"
+                       spellcheck="false" autocapitalize="none" required>
+              </div>
+              <div class="mb-4">
+                <label for="password" class="form-label">Password</label>
+                <input id="password" class="form-control" type="password" autocomplete="current-password"
+                       maxlength="1024" required>
+              </div>
+              <button id="login-button" type="submit" class="btn btn-primary w-100">
+                <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
+                <span class="qm-label">Sign in</span>
+              </button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
