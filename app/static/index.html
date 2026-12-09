@@ -34,19 +34,26 @@
     </noscript>
 
     <div class="row g-4">
-      <div class="col-lg-8">
+      <div id="workspace" class="col-lg-8">
+
+        <!-- Where the user is in the workflow (text and numbers, not colour alone) -->
+        <ol id="workflow-steps" class="qm-steps list-unstyled d-flex flex-wrap gap-2 mb-3" aria-label="Query progress">
+          <li data-step="ask"><span class="qm-step-num" aria-hidden="true">1</span> Ask<span class="visually-hidden qm-step-state"></span></li>
+          <li data-step="review"><span class="qm-step-num" aria-hidden="true">2</span> Review SQL<span class="visually-hidden qm-step-state"></span></li>
+          <li data-step="results"><span class="qm-step-num" aria-hidden="true">3</span> Results<span class="visually-hidden qm-step-state"></span></li>
+        </ol>
 
         <!-- 1. Ask -->
-        <section class="card shadow-sm mb-4" aria-labelledby="ask-heading">
-          <div class="card-body">
-            <h1 id="ask-heading" class="h5 card-title mb-1">Ask a question about your data</h1>
-            <p class="text-body-secondary small mb-3">
-              QueryMind writes a SQL query for you to review. Nothing runs until you approve it.
+        <section class="card shadow-sm mb-4 qm-ask-card" aria-labelledby="ask-heading">
+          <div class="card-body p-4">
+            <h1 id="ask-heading" class="h4 card-title mb-1">Ask a question about your data</h1>
+            <p class="text-body-secondary mb-3">
+              QueryMind drafts a SQL query for you to review. Nothing runs until you approve it.
             </p>
             <form id="ask-form" novalidate>
               <label for="question" class="form-label visually-hidden">Question</label>
-              <textarea id="question" class="form-control" rows="3" maxlength="500" required
-                        placeholder="e.g. What are the 5 best-selling products by revenue?"
+              <textarea id="question" class="form-control form-control-lg qm-question-input" rows="3" maxlength="500" required
+                        placeholder="e.g. Which 10 customers placed the most orders?"
                         aria-describedby="question-help question-count"></textarea>
               <div class="d-flex justify-content-between gap-3 mt-1 small text-body-secondary">
                 <span id="question-help">3–500 characters<span class="d-none d-md-inline">. Press Ctrl+Enter (⌘+Enter on Mac) to submit</span>.</span>
@@ -61,29 +68,60 @@
                 </div>
                 <div class="ms-auto d-flex gap-2">
                   <button id="cancel-button" type="button" class="btn btn-outline-secondary" hidden>Cancel</button>
-                  <button id="ask-button" type="submit" class="btn btn-primary">
+                  <button id="ask-button" type="submit" class="btn btn-primary px-4">
                     <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
                     <span class="qm-label">Generate SQL</span>
                   </button>
                 </div>
               </div>
             </form>
-
-            <div class="mt-3">
-              <span class="small text-body-secondary me-1">Try:</span>
-              <button type="button" class="btn btn-sm btn-link px-1 qm-example">Top 5 products by total revenue</button>
-              <button type="button" class="btn btn-sm btn-link px-1 qm-example">How many orders are in each status?</button>
-              <button type="button" class="btn btn-sm btn-link px-1 qm-example">Average review rating per product category</button>
-            </div>
           </div>
         </section>
 
         <!-- Status and errors (screen readers hear updates) -->
         <div id="status-area" class="mb-4" aria-live="polite"></div>
 
+        <!-- Before the first question -->
+        <section id="welcome" class="mb-4" aria-labelledby="welcome-heading">
+          <h2 id="welcome-heading" class="h6 text-body-secondary text-uppercase qm-eyebrow mb-2">Try an example</h2>
+          <div class="row row-cols-1 row-cols-sm-2 g-2 mb-4">
+            <div class="col"><button type="button" class="btn qm-example w-100 text-start">How many orders are in each status?</button></div>
+            <div class="col"><button type="button" class="btn qm-example w-100 text-start">Top 5 products by units sold</button></div>
+            <div class="col"><button type="button" class="btn qm-example w-100 text-start">Which 10 customers placed the most orders?</button></div>
+            <div class="col"><button type="button" class="btn qm-example w-100 text-start">Average review rating per product category</button></div>
+            <div class="col"><button type="button" class="btn qm-example w-100 text-start">Number of orders per month</button></div>
+            <div class="col"><button type="button" class="btn qm-example w-100 text-start">How many customers are in each city?</button></div>
+          </div>
+          <h2 class="h6 text-body-secondary text-uppercase qm-eyebrow mb-2">How it works</h2>
+          <ol class="qm-how list-unstyled row row-cols-1 row-cols-md-3 g-3 small text-body-secondary mb-0">
+            <li class="col"><span class="fw-semibold text-body d-block">1. Ask in plain language</span>A language model drafts a SQL query and the server checks it.</li>
+            <li class="col"><span class="fw-semibold text-body d-block">2. Review the exact SQL</span>You see the query, an explanation and the tables it reads.</li>
+            <li class="col"><span class="fw-semibold text-body d-block">3. Approve to run it</span>It runs once, read-only, with time and row limits.</li>
+          </ol>
+        </section>
+
+        <!-- Proposal and result content. aria-busy goes here, never on an ancestor of
+             #status-area, so its announcements are not held back while busy. -->
+        <div id="workspace-content" aria-busy="false">
+
+        <!-- Shown while the model drafts a query (decorative; the status area announces progress) -->
+        <section id="proposal-placeholder" class="card shadow-sm mb-4" aria-hidden="true" hidden>
+          <div class="card-header"><span class="placeholder col-4"></span></div>
+          <div class="card-body placeholder-glow">
+            <p class="mb-2"><span class="placeholder col-7"></span></p>
+            <p class="mb-3"><span class="placeholder col-10"></span> <span class="placeholder col-6"></span></p>
+            <div class="qm-sql-panel qm-sql-skeleton rounded p-3" data-bs-theme="dark">
+              <span class="placeholder col-5 mb-2"></span><br>
+              <span class="placeholder col-8 mb-2"></span><br>
+              <span class="placeholder col-4"></span>
+            </div>
+          </div>
+        </section>
+
         <!-- 2a. Clarification -->
-        <section id="clarification-card" class="card shadow-sm border-warning-subtle mb-4" aria-labelledby="clarification-heading" hidden>
-          <div class="card-header bg-warning-subtle text-warning-emphasis">
+        <section id="clarification-card" class="card shadow-sm qm-clarification mb-4" aria-labelledby="clarification-heading" hidden>
+          <div class="card-header bg-warning-subtle text-warning-emphasis d-flex align-items-center gap-2">
+            <span class="qm-icon-badge" aria-hidden="true">?</span>
             <h2 id="clarification-heading" class="h6 mb-0" tabindex="-1">QueryMind needs more detail</h2>
           </div>
           <div class="card-body">
@@ -101,23 +139,29 @@
         </section>
 
         <!-- 2b. Proposal awaiting approval -->
-        <section id="proposal-card" class="card shadow-sm mb-4" aria-labelledby="proposal-heading" hidden>
+        <section id="proposal-card" class="card shadow-sm mb-4 qm-proposal" aria-labelledby="proposal-heading" hidden>
           <div class="card-header d-flex flex-wrap align-items-center gap-2">
-            <h2 id="proposal-heading" class="h6 mb-0 me-auto" tabindex="-1">Proposed query</h2>
+            <h2 id="proposal-heading" class="h6 mb-0 me-auto" tabindex="-1">Review the proposed query</h2>
             <span id="proposal-state" class="badge text-bg-primary">Awaiting approval</span>
           </div>
           <div class="card-body">
-            <p class="small text-body-secondary mb-1">Question</p>
-            <p id="proposal-question" class="mb-3"></p>
+            <p class="qm-label-text mb-1">Your question</p>
+            <p id="proposal-question" class="mb-3 qm-model-text"></p>
 
-            <p class="small text-body-secondary mb-1">Explanation</p>
-            <p id="proposal-explanation" class="qm-model-text mb-3"></p>
-
-            <div class="d-flex align-items-center justify-content-between mb-1">
-              <span class="small text-body-secondary">SQL (exactly this runs if you approve)</span>
-              <button id="copy-sql" type="button" class="btn btn-sm btn-outline-secondary py-0">Copy SQL</button>
+            <div class="qm-explanation mb-3">
+              <p class="qm-label-text mb-1">What this query does</p>
+              <p id="proposal-explanation" class="qm-model-text mb-0"></p>
             </div>
-            <pre id="proposal-sql" class="qm-sql mb-3"><code></code></pre>
+
+            <div class="qm-sql-panel rounded mb-3" data-bs-theme="dark" role="region" aria-labelledby="sql-heading">
+              <div class="qm-sql-toolbar d-flex flex-wrap align-items-center gap-2">
+                <span id="sql-heading" class="fw-semibold small me-auto">SQL that will run</span>
+                <span class="badge rounded-pill qm-readonly-pill">Read-only</span>
+                <button id="copy-sql" type="button" class="btn btn-sm btn-outline-light py-0">Copy SQL</button>
+              </div>
+              <pre id="proposal-sql" class="qm-sql mb-0" tabindex="0"><code></code></pre>
+            </div>
+            <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
 
             <dl class="row small mb-0">
               <dt class="col-sm-3 text-body-secondary fw-normal">Tables</dt>
@@ -128,13 +172,15 @@
               <dd id="proposal-expiry" class="col-sm-9 mb-0"></dd>
             </dl>
           </div>
-          <div class="card-footer bg-body d-flex flex-wrap align-items-center gap-2">
-            <span class="small text-body-secondary me-auto">Runs once, read-only, with database time and row limits.</span>
-            <button id="discard-button" type="button" class="btn btn-outline-secondary">Discard</button>
-            <button id="approve-button" type="button" class="btn btn-success">
-              <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
-              <span class="qm-label">Approve and run</span>
-            </button>
+          <div id="approve-bar" class="card-footer qm-approve-bar d-flex flex-wrap align-items-center gap-2">
+            <span class="small text-body-secondary flex-grow-1 qm-approve-note">Approving runs exactly the SQL above, once, read-only, with time and row limits.</span>
+            <div class="d-flex gap-2 ms-auto">
+              <button id="discard-button" type="button" class="btn btn-outline-secondary">Discard</button>
+              <button id="approve-button" type="button" class="btn btn-success px-4">
+                <span class="spinner-border spinner-border-sm me-1" aria-hidden="true" hidden></span>
+                <span class="qm-label">Approve and run</span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -142,7 +188,8 @@
         <section id="results-card" class="card shadow-sm mb-4" aria-labelledby="results-heading" hidden>
           <div class="card-header d-flex flex-wrap align-items-center gap-2">
             <h2 id="results-heading" class="h6 mb-0 me-auto" tabindex="-1">Results</h2>
-            <span id="results-summary" class="small text-body-secondary"></span>
+            <button id="download-csv" type="button" class="btn btn-sm btn-outline-secondary">Download CSV</button>
+            <ul id="results-summary" class="qm-result-stats list-unstyled d-flex flex-wrap gap-2 mb-0 w-100 small" aria-label="Result summary"></ul>
           </div>
           <div id="results-truncated" class="alert alert-info rounded-0 border-start-0 border-end-0 small mb-0 py-2" hidden></div>
           <div id="results-empty" class="card-body text-center text-body-secondary py-5" hidden>
@@ -151,13 +198,16 @@
           </div>
           <div id="results-table-wrap" class="table-responsive qm-results" tabindex="0" aria-label="Query results" hidden>
             <table class="table table-sm table-striped table-hover align-middle mb-0">
+              <caption class="visually-hidden">Query results. Column headers are buttons that sort the rows.</caption>
               <thead class="qm-sticky"><tr id="results-head"></tr></thead>
               <tbody id="results-body"></tbody>
             </table>
           </div>
-          <!-- Chart foundation: filled by charts.js renderChart() once implemented. -->
-          <div id="chart-panel" class="card-body border-top" hidden></div>
+          <p id="sort-status" class="visually-hidden" aria-live="polite"></p>
+          <!-- Chart: drawn by charts.js renderChart() when the result suits one (dark panel). -->
+          <section id="chart-panel" class="card-body qm-chart-panel" data-bs-theme="dark" aria-label="Chart of the results" hidden></section>
         </section>
+        </div>
       </div>
 
       <!-- History -->

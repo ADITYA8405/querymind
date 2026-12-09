@@ -1,5 +1,11 @@
 /* QueryMind: small additions on top of Bootstrap 5. */
 
+/* The hidden attribute always wins, also over Bootstrap's display utilities
+   (.d-flex uses !important), so show()/hide() in app.js is reliable. */
+[hidden] {
+  display: none !important;
+}
+
 .qm-limit {
   width: 6rem;
 }
@@ -10,20 +16,225 @@
   overflow-wrap: anywhere;
 }
 
-.qm-sql {
-  background: var(--bs-tertiary-bg);
+/* ---------------------------------------------------------------- workflow */
+
+.qm-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.75rem 0.2rem 0.3rem;
   border: 1px solid var(--bs-border-color);
+  border-radius: 2rem;
+  background: var(--bs-body-bg);
+  color: var(--bs-secondary-color);
+  font-size: 0.85rem;
+}
+
+.qm-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.qm-steps li[data-state="current"] {
+  color: var(--bs-body-color);
+  font-weight: 600;
+  border-color: var(--bs-primary);
+}
+
+.qm-steps li[data-state="current"] .qm-step-num {
+  background: var(--bs-primary);
+  border-color: var(--bs-primary);
+  color: #fff;
+}
+
+.qm-steps li[data-state="done"] {
+  color: var(--bs-success-text-emphasis);
+}
+
+.qm-question-input {
+  font-size: 1.05rem;
+  resize: vertical;
+}
+
+.qm-eyebrow {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+}
+
+.qm-example {
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  color: var(--bs-body-color);
+  padding: 0.6rem 0.85rem;
+  font-size: 0.9rem;
+}
+
+.qm-example:hover,
+.qm-example:focus-visible {
+  border-color: var(--bs-primary);
+  background: var(--bs-primary-bg-subtle);
+  color: var(--bs-body-color);
+}
+
+.qm-icon-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--bs-warning-text-emphasis);
+  color: var(--bs-warning-bg-subtle);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.qm-clarification {
+  border-color: var(--bs-warning-border-subtle);
+  border-left: 0.3rem solid var(--bs-warning);
+}
+
+/* ---------------------------------------------------------------- proposal */
+
+.qm-label-text {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bs-secondary-color);
+}
+
+.qm-explanation {
+  border-left: 3px solid var(--bs-info-border-subtle);
+  background: var(--bs-tertiary-bg);
   border-radius: var(--bs-border-radius);
   padding: 0.75rem 1rem;
-  max-height: 22rem;
+}
+
+/* Dark SQL panel inside the light card (hybrid style). */
+.qm-sql-panel {
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color);
+  overflow: hidden;
+}
+
+.qm-sql-toolbar {
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+}
+
+.qm-readonly-pill {
+  background: var(--bs-success-bg-subtle);
+  color: var(--bs-success-text-emphasis);
+  border: 1px solid var(--bs-success-border-subtle);
+}
+
+.qm-sql {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  max-height: 24rem;
   overflow: auto;
   font-size: 0.85rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  line-height: 1.55;
+  /* Lines are kept as written (indentation stays meaningful); long lines
+     scroll sideways, by touch, mouse or keyboard (the block is focusable). */
+  white-space: pre;
+  color: #e6edf3;
+  tab-size: 2;
+}
+
+.qm-sql:focus-visible {
+  outline: 2px solid var(--bs-info);
+  outline-offset: -2px;
 }
 
 .qm-sql code {
-  color: var(--bs-body-color);
+  color: inherit;
+  font-size: inherit;
+}
+
+/* Token colours (contrast >= 4.5:1 on the dark panel); keywords are also bold
+   and comments italic, so the structure does not depend on colour alone. */
+.qm-sql-keyword { color: #d2a8ff; font-weight: 600; }
+.qm-sql-function { color: #79c0ff; }
+.qm-sql-identifier { color: #e6edf3; }
+.qm-sql-quoted-identifier { color: #ffd580; }
+.qm-sql-string { color: #a5d6a7; }
+.qm-sql-number { color: #ffab70; }
+.qm-sql-comment { color: #9ca7b3; font-style: italic; }
+.qm-sql-operator,
+.qm-sql-punctuation { color: #8fd3ff; }
+.qm-sql-parameter { color: #ff9492; }
+
+.qm-sql-skeleton {
+  min-height: 6rem;
+}
+
+.qm-approve-note {
+  min-width: 14rem;
+}
+
+.qm-approve-bar {
+  background: var(--bs-success-bg-subtle);
+  border-top: 1px solid var(--bs-success-border-subtle);
+}
+
+/* ---------------------------------------------------------------- results */
+
+.qm-stat {
+  padding: 0.1rem 0.55rem;
+  border-radius: 2rem;
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  color: var(--bs-secondary-color);
+  white-space: nowrap;
+}
+
+.qm-stat-primary {
+  background: var(--bs-primary-bg-subtle);
+  border-color: var(--bs-primary-border-subtle);
+  color: var(--bs-primary-text-emphasis);
+  font-weight: 600;
+}
+
+.qm-stat-warning {
+  background: var(--bs-warning-bg-subtle);
+  border-color: var(--bs-warning-border-subtle);
+  color: var(--bs-warning-text-emphasis);
+}
+
+.qm-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.qm-sort-button:focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.qm-sort-indicator {
+  color: var(--bs-secondary-color);
+  font-size: 0.75em;
+}
+
+.qm-sorted .qm-sort-indicator {
+  color: var(--bs-primary);
 }
 
 /* Results table: scrolls inside the card, header stays visible. */
@@ -95,4 +306,127 @@
     position: sticky;
     top: 1rem;
   }
+}
+
+/* Chart panel: a dark panel at the bottom of the light results card. Colours
+   come from these classes only (no inline styles: the CSP allows none). */
+.qm-chart-panel {
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  border-top: 1px solid var(--bs-border-color);
+  border-bottom-left-radius: var(--bs-card-inner-border-radius);
+  border-bottom-right-radius: var(--bs-card-inner-border-radius);
+  --qm-chart-0: #6ea8fe;
+  --qm-chart-1: #ffcd39;
+  --qm-chart-2: #75b798;
+  --qm-chart-3: #f1aeb5;
+  --qm-chart-4: #c29ffa;
+  --qm-chart-5: #feb272;
+  --qm-chart-6: #6edff6;
+  --qm-chart-7: #dee2e6;
+}
+
+.qm-chart-subtitle,
+.qm-chart-note {
+  color: var(--bs-secondary-color);
+  overflow-wrap: anywhere;
+}
+
+.qm-chart-types {
+  min-width: 0;
+}
+
+.qm-chart {
+  width: 100%;
+  overflow: hidden;
+}
+
+.qm-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--bs-body-font-family);
+}
+
+.qm-chart-svg text {
+  fill: var(--bs-secondary-color);
+  font-size: 12px;
+}
+
+.qm-chart-svg .qm-slice-label {
+  fill: #111418;
+  font-weight: 600;
+}
+
+.qm-grid {
+  stroke: var(--bs-border-color-translucent);
+  stroke-dasharray: 2 3;
+}
+
+.qm-axis {
+  stroke: var(--bs-secondary-color);
+}
+
+.qm-bar {
+  stroke-width: 1;
+}
+
+.qm-slice {
+  stroke: var(--bs-body-bg);
+  stroke-width: 1.5;
+}
+
+.qm-line {
+  fill: none;
+  stroke-width: 2.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.qm-marker {
+  stroke: var(--bs-body-bg);
+  stroke-width: 1.5;
+}
+
+/* Patterns and dashes tell series apart without relying on colour. */
+.qm-pattern-mark {
+  stroke: rgba(17, 20, 24, 0.6);
+  stroke-width: 1.4;
+}
+
+.qm-pattern-dot {
+  fill: rgba(17, 20, 24, 0.6);
+}
+
+.qm-dash-1 { stroke-dasharray: 7 4; }
+.qm-dash-2 { stroke-dasharray: 2 4; }
+.qm-dash-3 { stroke-dasharray: 10 4 2 4; }
+
+.qm-fill-0 { fill: var(--qm-chart-0); }
+.qm-fill-1 { fill: var(--qm-chart-1); }
+.qm-fill-2 { fill: var(--qm-chart-2); }
+.qm-fill-3 { fill: var(--qm-chart-3); }
+.qm-fill-4 { fill: var(--qm-chart-4); }
+.qm-fill-5 { fill: var(--qm-chart-5); }
+.qm-fill-6 { fill: var(--qm-chart-6); }
+.qm-fill-7 { fill: var(--qm-chart-7); }
+
+.qm-stroke-0 { stroke: var(--qm-chart-0); }
+.qm-stroke-1 { stroke: var(--qm-chart-1); }
+.qm-stroke-2 { stroke: var(--qm-chart-2); }
+.qm-stroke-3 { stroke: var(--qm-chart-3); }
+
+.qm-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin-top: 0.75rem;
+}
+
+.qm-swatch {
+  flex: none;
+}
+
+.qm-legend-text {
+  overflow-wrap: anywhere;
 }
