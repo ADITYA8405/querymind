@@ -7,6 +7,16 @@ read-only database role.
 FastAPI · PostgreSQL 18 · SQLAlchemy 2 · Alembic · Google Gemini (`google-genai`) · SQLGlot ·
 Bootstrap 5 and vanilla JavaScript (no build step).
 
+## Screenshots
+
+**Review step:** QueryMind explains the proposed SQL and waits for your approval.
+
+![QueryMind review step: the proposed SQL waiting for approval](docs/screenshots/review-sql.png)
+
+**Results:** the approved query's rows, with a chart drawn from them.
+
+<img src="docs/screenshots/results.png" width="640" alt="QueryMind results table and pie chart">
+
 ## How it works
 
 ```
