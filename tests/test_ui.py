@@ -141,6 +141,56 @@ def test_page_loads_only_local_assets_and_has_no_inline_code(client):
     assert scripts == [{"type": "module", "src": "/static/js/app.js"}]
 
 
+class _Ancestry(HTMLParser):
+    """Records the ancestors (tag, attrs) of every element that has an id."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.ancestors = {}  # id -> list of (tag, attrs), outermost first
+        self.attrs = {}  # id -> attrs
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ancestors[attrs["id"]] = list(self.stack)
+            self.attrs[attrs["id"]] = attrs
+        if tag not in self.VOID:
+            self.stack.append((tag, attrs))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+
+def test_live_status_region_is_never_inside_the_busy_container(client):
+    # Screen readers may hold back live-region updates inside aria-busy="true",
+    # so "Generating..." and "Running..." must be outside the busy element.
+    page = _Ancestry()
+    page.feed(client.get("/ui").text)
+    assert page.attrs["status-area"]["aria-live"] == "polite"
+    assert not [a for _, a in page.ancestors["status-area"] + [(None, page.attrs["status-area"])] if "aria-busy" in a]
+    busy = [i for i, a in page.attrs.items() if "aria-busy" in a]
+    assert busy == ["workspace-content"]
+    for content in ("proposal-placeholder", "clarification-card", "proposal-card", "results-card"):
+        assert any(a.get("id") == "workspace-content" for _, a in page.ancestors[content]), content
+    app_js = (JS_DIR / "app.js").read_text()
+    assert '$("workspace-content")' in app_js and 'ui.workspaceContent.setAttribute("aria-busy"' in app_js
+
+
+def test_sql_panel_is_a_region_named_by_its_visible_heading(client):
+    page = _Ancestry()
+    page.feed(client.get("/ui").text)
+    regions = [a for _, a in page.ancestors["proposal-sql"] if a.get("role") == "region"]
+    assert len(regions) == 1 and regions[0]["aria-labelledby"] == "sql-heading"
+    assert "sql-heading" in page.attrs
+    assert "aria-label" not in page.attrs["proposal-sql"]  # a <pre> cannot be named
+
+
 @pytest.mark.parametrize(("path", "content_type"), [
     ("/static/js/app.js", "javascript"),
     ("/static/js/login.js", "javascript"),
@@ -148,6 +198,8 @@ def test_page_loads_only_local_assets_and_has_no_inline_code(client):
     ("/static/js/format.js", "javascript"),
     ("/static/js/history.js", "javascript"),
     ("/static/js/charts.js", "javascript"),
+    ("/static/js/results.js", "javascript"),
+    ("/static/js/sql.js", "javascript"),
     ("/static/css/querymind.css", "text/css"),
     ("/static/vendor/bootstrap-5.3.9/bootstrap.min.css", "text/css"),
     ("/static/img/favicon.svg", "image/svg+xml"),
@@ -255,6 +307,13 @@ def _js_sources():
 def test_frontend_never_renders_html_or_evaluates_code():
     forbidden = ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
                  "setTimeout(\"", "setInterval(\"", "DOMParser", "createContextualFragment", "srcdoc"]
+    for name, source in _js_sources().items():
+        assert [f for f in forbidden if f in source] == [], name
+
+
+def test_frontend_sets_no_inline_styles():
+    # style-src 'self' blocks style attributes; colours and layout come from querymind.css classes.
+    forbidden = ['setAttribute("style"', "setAttribute('style'", ".style.", ".style =", "cssText"]
     for name, source in _js_sources().items():
         assert [f for f in forbidden if f in source] == [], name
 

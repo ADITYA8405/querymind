@@ -22,6 +22,8 @@ import {
   EXECUTION_NOT_ATTEMPTED, approvalRemainingMs, clockOffsetMs, describeError, formatCell, formatRemaining, inferColumnKinds, isNumericKind, pluralize,
 } from "./format.js";
 import { SessionHistory } from "./history.js";
+import { csvFileName, nextSortDirection, sortRows, toCsv } from "./results.js";
+import { renderSql } from "./sql.js";
 
 const QUESTION_MIN = 3;
 const QUESTION_MAX = 500;
@@ -38,6 +40,10 @@ const ui = {
   askButton: $("ask-button"),
   cancelButton: $("cancel-button"),
   status: $("status-area"),
+  workspaceContent: $("workspace-content"), // carries aria-busy; does not contain #status-area
+  steps: $("workflow-steps"),
+  welcome: $("welcome"),
+  placeholder: $("proposal-placeholder"),
 
   clarificationCard: $("clarification-card"),
   clarificationHeading: $("clarification-heading"),
@@ -58,8 +64,10 @@ const ui = {
   proposalLimitNote: $("proposal-limit-note"),
   proposalExpiry: $("proposal-expiry"),
   copySql: $("copy-sql"),
+  copyStatus: $("copy-status"),
   discardButton: $("discard-button"),
   approveButton: $("approve-button"),
+  approveBar: $("approve-bar"),
 
   resultsCard: $("results-card"),
   resultsHeading: $("results-heading"),
@@ -69,6 +77,8 @@ const ui = {
   resultsTableWrap: $("results-table-wrap"),
   resultsHead: $("results-head"),
   resultsBody: $("results-body"),
+  downloadCsv: $("download-csv"),
+  sortStatus: $("sort-status"),
   chartPanel: $("chart-panel"),
 
   historyList: $("history-list"),
@@ -88,6 +98,7 @@ const state = {
   proposal: null, // { token, sql, question, expiresAtMs, clockOffset, historyId, executed }
   lastQuestion: "",
   countdownTimer: null,
+  results: null, // { columns, rows, kinds, rowCount, rowLimit, sort: { index, direction } } for display only
 };
 
 const history = new SessionHistory(20);
@@ -143,6 +154,8 @@ function setStatus(kind, title, message = "", { fields = [], actions = [] } = {}
 
 function setBusy(busy, mode = null) {
   state.busy = busy;
+  ui.workspaceContent.setAttribute("aria-busy", busy ? "true" : "false");
+  show(ui.placeholder, busy && mode === "proposal");
   ui.question.readOnly = busy;
   ui.rowLimit.disabled = busy;
   ui.askButton.disabled = busy;
@@ -153,6 +166,37 @@ function setBusy(busy, mode = null) {
   for (const button of document.querySelectorAll(".qm-example")) button.disabled = busy;
   for (const button of ui.historyList.querySelectorAll("button")) button.disabled = busy;
   refreshProposalButtons(mode === "execution");
+  ui.downloadCsv.disabled = busy;
+  updateWorkspace();
+}
+
+// --------------------------------------------------------------------------
+// Workflow position and the empty workspace
+// --------------------------------------------------------------------------
+
+const STEPS = ["ask", "review", "results"];
+
+/** Mark the current step: text, number and aria-current, never colour alone. */
+function setStep(current) {
+  const at = STEPS.indexOf(current);
+  for (const item of ui.steps.querySelectorAll("li")) {
+    const i = STEPS.indexOf(item.dataset.step);
+    const stateName = i < at ? "done" : i === at ? "current" : "upcoming";
+    item.dataset.state = stateName;
+    if (stateName === "current") item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
+    item.querySelector(".qm-step-num").textContent = stateName === "done" ? "✓" : String(i + 1);
+    item.querySelector(".qm-step-state").textContent = stateName === "done" ? " (done)" : stateName === "current" ? " (current step)" : "";
+  }
+}
+
+/** Show the examples only while nothing else is on the page; keep the step marker in sync. */
+function updateWorkspace() {
+  const proposalVisible = !ui.proposalCard.hidden;
+  const resultsVisible = !ui.resultsCard.hidden;
+  const clarifying = !ui.clarificationCard.hidden;
+  show(ui.welcome, !state.busy && !proposalVisible && !resultsVisible && !clarifying);
+  setStep(resultsVisible ? "results" : proposalVisible ? "review" : "ask");
 }
 
 function refreshProposalButtons(executing = false) {
@@ -164,6 +208,7 @@ function refreshProposalButtons(executing = false) {
   const finished = Boolean(proposal) && !proposal.token && !executing;
   show(ui.approveButton, !finished);
   show(ui.discardButton, !finished);
+  show(ui.approveBar, !finished); // nothing left to approve: the badge shows the outcome
   setButtonBusy(ui.approveButton, executing, "Running…");
 }
 
@@ -234,6 +279,7 @@ function showClarification(question, proposal) {
   ui.clarificationExplanation.textContent = proposal.explanation;
   ui.revisedQuestion.value = question;
   show(ui.clarificationCard, true);
+  updateWorkspace();
   ui.revisedQuestion.focus();
   ui.revisedQuestion.setSelectionRange(question.length, question.length);
 }
@@ -253,7 +299,7 @@ function showProposal(question, proposal) {
 
   ui.proposalQuestion.textContent = question;
   ui.proposalExplanation.textContent = proposal.explanation;
-  ui.proposalSql.textContent = proposal.sql;
+  renderSql(ui.proposalSql, proposal.sql); // highlighted, character for character the approved SQL
   ui.proposalTables.replaceChildren(
     ...proposal.tables.map((table) => el("span", { className: "badge bg-body-secondary text-body border font-monospace", text: table })),
   );
@@ -263,6 +309,7 @@ function showProposal(question, proposal) {
     : "";
   setProposalBadge("Awaiting approval", "text-bg-primary");
   show(ui.proposalCard, true);
+  updateWorkspace();
   startCountdown();
   refreshProposalButtons();
   ui.proposalHeading.focus();
@@ -323,7 +370,8 @@ function clearProposal() {
   }
   state.proposal = null;
   show(ui.proposalCard, false);
-  ui.proposalSql.textContent = "";
+  ui.proposalSql.replaceChildren();
+  updateWorkspace();
 }
 
 function discardProposal() {
@@ -349,8 +397,10 @@ async function approveAndRun() {
   proposal.token = null; // one-time: never sent twice unless it certainly did not arrive
   setStatus("info", "Running the approved query…", "Read-only, with the server's time and row limits.");
   setBusy(true, "execution");
+  const started = performance.now();
   try {
     const result = await executeApproval(token);
+    result.elapsedMs = performance.now() - started;
     proposal.executed = true;
     stopCountdown();
     ui.proposalExpiry.textContent = "Used";
@@ -383,20 +433,62 @@ async function approveAndRun() {
 function showResults(result) {
   const { columns, rows, rowCount, rowLimit } = result;
   const kinds = inferColumnKinds(columns, rows);
+  state.results = { columns, rows, kinds, rowCount, rowLimit, sort: { index: -1, direction: "none" } };
 
-  ui.resultsSummary.textContent = `${pluralize(rowCount, "row")} · limit ${rowLimit}`;
   const truncated = rowCount > 0 && rowCount >= rowLimit;
+  const stats = [
+    [pluralize(rowCount, "row"), "qm-stat-primary"],
+    [`limit ${rowLimit}`, ""],
+    [truncated ? "may be more rows" : "all matching rows", truncated ? "qm-stat-warning" : ""],
+  ];
+  if (Number.isFinite(result.elapsedMs)) stats.push([`response in ${(result.elapsedMs / 1000).toFixed(2)} s`, ""]);
+  stats.push([`ran at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`, ""]);
+  ui.resultsSummary.replaceChildren(...stats.map(([text, className]) => el("li", { className: `qm-stat ${className}`.trim(), text })));
   ui.resultsTruncated.textContent = truncated
     ? `Showing the first ${pluralize(rowLimit, "row")}, the row limit for this query. There may be more matching rows.`
     : "";
   show(ui.resultsTruncated, truncated);
+  ui.sortStatus.textContent = "";
 
+  renderResultsTable();
+  show(ui.resultsEmpty, rows.length === 0);
+  show(ui.resultsTableWrap, rows.length > 0);
+  ui.downloadCsv.disabled = rows.length === 0;
+  show(ui.downloadCsv, rows.length > 0);
+  // renderChart clears the previous chart and draws one only when the result suits it.
+  ui.chartPanel.replaceChildren();
+  show(ui.chartPanel, renderChart(ui.chartPanel, { columns, rows, kinds }));
+  show(ui.resultsCard, true);
+  updateWorkspace();
+  ui.resultsHeading.focus();
+}
+
+const SORT_LABELS = { ascending: "ascending", descending: "descending", none: "not sorted" };
+
+/** Header buttons that sort, and the body in the chosen order. The chart keeps the server's order. */
+function renderResultsTable() {
+  const { columns, rows, kinds, sort } = state.results;
   ui.resultsHead.replaceChildren(
     el("th", { className: "qm-rownum", text: "#", attrs: { scope: "col" } }),
-    ...columns.map((name, i) => el("th", { className: isNumericKind(kinds[i]) ? "text-end" : "", text: name, attrs: { scope: "col" } })),
+    ...columns.map((name, i) => {
+      const direction = sort.index === i ? sort.direction : "none";
+      const indicator = { ascending: "▲", descending: "▼", none: "↕" }[direction];
+      const button = el("button", {
+        className: `qm-sort-button${direction === "none" ? "" : " qm-sorted"}`,
+        attrs: { type: "button", title: `Sort by ${name}` },
+      }, [
+        el("span", { className: "qm-col-name", text: name }),
+        el("span", { className: "qm-sort-indicator", text: indicator, attrs: { "aria-hidden": "true" } }),
+      ]);
+      button.addEventListener("click", () => sortBy(i));
+      const th = el("th", { className: isNumericKind(kinds[i]) ? "text-end" : "", attrs: { scope: "col" } }, [button]);
+      if (direction !== "none") th.setAttribute("aria-sort", direction);
+      return th;
+    }),
   );
+  const ordered = sortRows(rows, sort.index, sort.direction, kinds[sort.index]);
   const fragment = document.createDocumentFragment();
-  rows.forEach((row, rowIndex) => {
+  ordered.forEach((row, rowIndex) => {
     const tr = el("tr", {}, [el("td", { className: "qm-rownum", text: String(rowIndex + 1) })]);
     columns.forEach((_, i) => {
       const cell = formatCell(row[i], kinds[i]);
@@ -407,13 +499,34 @@ function showResults(result) {
     fragment.append(tr);
   });
   ui.resultsBody.replaceChildren(fragment);
+}
 
-  show(ui.resultsEmpty, rows.length === 0);
-  show(ui.resultsTableWrap, rows.length > 0);
-  ui.chartPanel.replaceChildren();
-  show(ui.chartPanel, rows.length > 0 && renderChart(ui.chartPanel, { columns, rows, kinds }));
-  show(ui.resultsCard, true);
-  ui.resultsHeading.focus();
+function sortBy(index) {
+  const results = state.results;
+  if (!results) return;
+  const direction = nextSortDirection(results.sort.index === index ? results.sort.direction : "none");
+  results.sort = { index: direction === "none" ? -1 : index, direction };
+  renderResultsTable();
+  // Keep keyboard focus on the same header after the header row is rebuilt.
+  ui.resultsHead.querySelectorAll(".qm-sort-button")[index]?.focus();
+  ui.sortStatus.textContent = direction === "none"
+    ? "Rows are in their original order."
+    : `Sorted by ${results.columns[index]}, ${SORT_LABELS[direction]}.`;
+}
+
+/** The rows as CSV, in the order shown, downloaded from memory (no request is made). */
+function downloadCsv() {
+  const results = state.results;
+  if (!results || results.rows.length === 0) return;
+  const { columns, rows, kinds, sort } = results;
+  const csv = toCsv(columns, sortRows(rows, sort.index, sort.direction, kinds[sort.index]));
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = el("a", { attrs: { href: url, download: csvFileName() } });
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // --------------------------------------------------------------------------
@@ -508,11 +621,19 @@ async function copySql() {
   if (!sql) return;
   try {
     await navigator.clipboard.writeText(sql);
-    ui.copySql.textContent = "Copied";
+    ui.copySql.textContent = "Copied ✓";
+    ui.copyStatus.textContent = "SQL copied to the clipboard.";
   } catch {
-    ui.copySql.textContent = "Copy failed";
+    // No clipboard access: select the SQL so the user can copy it themselves.
+    window.getSelection()?.selectAllChildren(ui.proposalSql);
+    ui.copySql.textContent = "Press Ctrl+C";
+    ui.copyStatus.textContent = "Could not copy automatically. The SQL is selected; press Ctrl+C (⌘+C on Mac) to copy it.";
   }
-  window.setTimeout(() => { ui.copySql.textContent = "Copy SQL"; }, 1500);
+  window.clearTimeout(copySql.timer);
+  copySql.timer = window.setTimeout(() => {
+    ui.copySql.textContent = "Copy SQL";
+    ui.copyStatus.textContent = "";
+  }, 2500);
 }
 
 // --------------------------------------------------------------------------
@@ -579,12 +700,14 @@ async function init() {
   });
   ui.clarificationDismiss.addEventListener("click", () => {
     show(ui.clarificationCard, false);
+    updateWorkspace();
     ui.question.focus();
   });
 
   ui.approveButton.addEventListener("click", approveAndRun);
   ui.discardButton.addEventListener("click", discardProposal);
   ui.copySql.addEventListener("click", copySql);
+  ui.downloadCsv.addEventListener("click", downloadCsv);
   ui.historyClear.addEventListener("click", () => {
     history.clear();
     renderHistory();
@@ -592,6 +715,7 @@ async function init() {
 
   updateCount();
   renderHistory();
+  updateWorkspace();
   if (await loadSession()) ui.question.focus();
 }
 
