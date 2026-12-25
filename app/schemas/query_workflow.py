@@ -28,6 +28,17 @@ class ExecutionRequest(BaseModel):
     approval_token: str = Field(min_length=1, max_length=256)
 
 
+class ProposalTaskResponse(BaseModel):
+    task_id: uuid.UUID = Field(description="Names the background job. Not a credential: only the session "
+                               "that submitted the question can use it.")
+
+
+class ProposalStatusResponse(BaseModel):
+    task_id: uuid.UUID
+    status: Literal["pending", "processing", "completed", "failed"] = Field(
+        description="Once completed or failed, claim the job for the proposal or the reason.")
+
+
 class ReadyProposalResponse(BaseModel):
     status: Literal["ready"] = "ready"
     approval_id: uuid.UUID

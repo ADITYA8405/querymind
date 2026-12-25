@@ -8,6 +8,14 @@ rebuilt before every test, and it is dropped afterwards if this run created it.
 Tests administer that database as the PostgreSQL administrator (DB_USER /
 DB_PASSWORD), which may create throwaway roles there. The application's
 runtime and owner settings are never used to reach a database from tests.
+
+Redis: tests use an in-process fake (fake_redis). Only
+tests/test_celery_integration.py talks to a real server, a throwaway one named
+by TEST_REDIS_PORT, and is skipped without it. The development Redis is never
+used: the settings below replace REDIS_* before the application reads them.
+
+A test whose service is missing is skipped on a developer's machine but fails
+in CI (missing_service), so CI cannot pass without having run it.
 """
 
 import functools
@@ -18,14 +26,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from app.core import config
-from app.models import Base
-from app.models.internal import INTERNAL_SCHEMA, InternalBase
+load_dotenv()  # for a development REDIS_PORT set there
+DEV_REDIS_PORTS = {"6380", os.getenv("REDIS_PORT")}  # docker-compose.yml, or configured
+TEST_REDIS_PORT = os.getenv("TEST_REDIS_PORT") or None
+if TEST_REDIS_PORT and TEST_REDIS_PORT in DEV_REDIS_PORTS:
+    pytest.exit("Refusing to run tests: TEST_REDIS_PORT must not be the development Redis.", returncode=2)
+# Without a test server: port 1, where nothing listens.
+os.environ.update(REDIS_HOST="127.0.0.1", REDIS_PORT=TEST_REDIS_PORT or "1", REDIS_PASSWORD="")
+
+from app.core import config  # noqa: E402
+from app.models import Base  # noqa: E402
+from app.models.internal import INTERNAL_SCHEMA, InternalBase  # noqa: E402
+
+
+def missing_service(reason: str):
+    """Skip the test, or fail it in CI (GitHub Actions sets CI=true)."""
+    if os.getenv("CI"):
+        pytest.fail(f"Required in CI, where no test may be skipped: {reason}", pytrace=False)
+    pytest.skip(reason)
 
 
 def _admin_url() -> URL:
@@ -84,6 +108,14 @@ def no_real_gemini_calls(monkeypatch):
     import httpx2
 
     monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", refuse)
+
+
+@pytest.fixture
+def fake_redis():
+    """An empty in-process Redis, configured like app/services/proposal_jobs.py get_redis()."""
+    import fakeredis
+
+    return fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
 
 
 def _refuse_development_database(dialect, conn_rec, cargs, cparams):
@@ -220,7 +252,7 @@ def test_engine():
                 conn.execute(text(f'CREATE DATABASE "{url.database}"'))
     except OperationalError as exc:
         admin.dispose()
-        pytest.skip(f"PostgreSQL is not reachable for tests: {type(exc).__name__}")
+        missing_service(f"PostgreSQL is not reachable for tests: {type(exc).__name__}")
 
     engine = create_engine(url)
     yield engine

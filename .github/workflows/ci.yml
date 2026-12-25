@@ -30,6 +30,16 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      redis:
+        # Throwaway, for the test that runs a real Celery worker.
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
       # The suite creates and drops its own querymind_ci_test database and
       # throwaway roles; it never writes to DB_NAME itself.
@@ -38,6 +48,7 @@ jobs:
       DB_NAME: querymind_ci
       DB_USER: querymind_ci_admin
       DB_PASSWORD: ci-only-throwaway-password
+      TEST_REDIS_PORT: "6379"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -47,8 +58,13 @@ jobs:
           cache-dependency-path: |
             requirements.txt
             requirements-dev.txt
+            constraints.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
+      - name: Check that every installed package is pinned in constraints.txt
+        run: "! python -m pip freeze | grep -vxFf constraints.txt"
+      # GitHub sets CI=true, which makes tests/conftest.py fail (not skip) every
+      # test whose service is missing, such as Redis without TEST_REDIS_PORT.
       - name: Run tests
         run: python -m pytest -W error -q
 
@@ -63,3 +79,12 @@ jobs:
           node-version: "24"
       - name: Run tests
         run: node --test "tests/js/*.test.mjs"
+
+  image:
+    name: Production image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the image and start the production stack with it
+        run: bash scripts/check_production_image.sh

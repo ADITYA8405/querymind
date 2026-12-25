@@ -10,14 +10,6 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.ai.gemini_provider import (
-    GeminiAuthenticationError,
-    GeminiConfigurationError,
-    GeminiError,
-    GeminiRateLimitError,
-    GeminiTimeoutError,
-    GeminiUnavailableError,
-)
 from app.auth.service import AuthError
 from app.auth.web import auth_error_response
 from app.core.config import AuthConfigError, DatabaseConfigError
@@ -30,12 +22,12 @@ from app.services.approval_service import (
     ApprovalStoreError,
     InvalidApprovalError,
 )
+from app.services.proposal_jobs import ProposalGenerationError, ProposalJobError
 from app.services.query_executor import (
     QueryExecutionError,
     QueryExecutionErrorCode,
     QueryExecutorConfigError,
 )
-from app.services.question_service import MalformedProposalError
 from app.services.sql_validator import SqlValidationError
 
 logger = logging.getLogger(__name__)
@@ -49,15 +41,17 @@ _APPROVAL_STATUS = {
     ApprovalStoreError: 503,
 }
 
-# (status, code, message) per Gemini error; most specific class first.
-_GEMINI = [
-    (GeminiConfigurationError, 503, "model_not_configured", "The language model is not configured on this server."),
-    (GeminiAuthenticationError, 503, "model_not_configured", "The language model is not configured on this server."),
-    (GeminiRateLimitError, 503, "model_rate_limited", "The language model is busy. Try again later."),
-    (GeminiTimeoutError, 504, "model_timeout", "The language model did not respond in time."),
-    (GeminiUnavailableError, 503, "model_unavailable", "The language model is temporarily unavailable."),
-    (GeminiError, 502, "model_error", "The language model could not produce a proposal."),
-]
+# Why a background generation failed: code -> (status, message). The worker
+# stores the code (GeminiError.code and similar); this is the only text shown.
+_GENERATION = {
+    "model_not_configured": (503, "The language model is not configured on this server."),
+    "model_rate_limited": (503, "The language model is busy. Try again later."),
+    "model_timeout": (504, "The language model did not respond in time."),
+    "model_unavailable": (503, "The language model is temporarily unavailable."),
+    "model_error": (502, "The language model could not produce a proposal."),
+    "malformed_proposal": (502, "The language model returned an unusable proposal."),
+    "generation_timeout": (504, "The query was not generated in time. Try again."),
+}
 
 _EXECUTION_STATUS = {
     QueryExecutionErrorCode.TIMEOUT: 504,
@@ -79,15 +73,14 @@ async def _validation_error(request: Request, exc: SqlValidationError) -> JSONRe
     return error_response(422, exc.code.value, exc.message)
 
 
-async def _malformed_proposal(request: Request, exc: MalformedProposalError) -> JSONResponse:
-    return error_response(502, "malformed_proposal", "The language model returned an unusable proposal.")
- 
+async def _generation_error(request: Request, exc: ProposalGenerationError) -> JSONResponse:
+    code = exc.code if exc.code in _GENERATION else "model_error"
+    status, message = _GENERATION[code]
+    return error_response(status, code, message)
 
-async def _gemini_error(request: Request, exc: GeminiError) -> JSONResponse:
-    for cls, status, code, message in _GEMINI:
-        if isinstance(exc, cls):
-            return error_response(status, code, message)
-    raise AssertionError("unreachable")  # pragma: no cover
+
+async def _proposal_job_error(request: Request, exc: ProposalJobError) -> JSONResponse:
+    return error_response(exc.status, exc.code, exc.message)
 
 
 async def _execution_error(request: Request, exc: QueryExecutionError) -> JSONResponse:
@@ -132,8 +125,8 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DatabaseConfigError, _database_config_error)
     app.add_exception_handler(ApprovalError, _approval_error)
     app.add_exception_handler(SqlValidationError, _validation_error)
-    app.add_exception_handler(MalformedProposalError, _malformed_proposal)
-    app.add_exception_handler(GeminiError, _gemini_error)
+    app.add_exception_handler(ProposalGenerationError, _generation_error)
+    app.add_exception_handler(ProposalJobError, _proposal_job_error)
     app.add_exception_handler(QueryExecutionError, _execution_error)
     app.add_exception_handler(QueryExecutorConfigError, _executor_config_error)
     app.add_exception_handler(RequestValidationError, _request_validation_error)

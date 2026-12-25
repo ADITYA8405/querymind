@@ -17,7 +17,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool, QueuePool
 
-from tests.conftest import browser_client
+from tests.conftest import browser_client, missing_service
 from app.core import config
 from app.core.config import DatabaseConfigError, build_database_url
 from app.database import seed
@@ -292,9 +292,9 @@ def _compose_port_entries() -> list[str]:
     return entries
 
 
-def test_development_database_port_is_bound_to_localhost():
+def test_development_ports_are_bound_to_localhost():
     entries = _compose_port_entries()
-    assert entries == ["127.0.0.1:5433:5432"]
+    assert entries == ["127.0.0.1:5433:5432", "127.0.0.1:6380:6379"]  # PostgreSQL, Redis
     for entry in entries:
         assert re.fullmatch(r"127\.0\.0\.1:\d+:\d+", entry), entry
 
@@ -307,7 +307,7 @@ def _git(*args):
 def git_available():
     probe = _git("rev-parse", "--show-toplevel")
     if probe.returncode != 0:
-        pytest.skip("not inside a Git work tree")
+        missing_service("not inside a Git work tree")
     return Path(probe.stdout.strip())
 
 

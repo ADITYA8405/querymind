@@ -129,10 +129,13 @@ test("sign-in and request errors have titles and never auto-retry sign-in", () =
   }
 });
 
-test("proposal requests still send only the question and limit", async () => {
-  stubFetch(json(200, SESSION), json(200, { status: "clarification_required", explanation: "e", clarification_question: "q" }));
+test("proposal requests still send only the question and limit; claiming needs the CSRF token, polling does not", async () => {
+  stubFetch(json(200, SESSION), json(202, { task_id: "t" }), json(200, { task_id: "t", status: "completed" }),
+    json(200, { status: "clarification_required", explanation: "e", clarification_question: "q" }));
   await getSession();
   await requestProposal("Top customers?", 25);
   assert.equal(calls[1].url, PROPOSALS_URL);
   assert.deepEqual(calls[1].body, { question: "Top customers?", limit: 25 });
+  assert.deepEqual(calls.slice(1).map((c) => [c.init.method, c.init.headers[CSRF_HEADER]]),
+    [["POST", "csrf-token-from-server"], ["GET", undefined], ["POST", "csrf-token-from-server"]]);
 });

@@ -240,6 +240,8 @@ def test_owner_role_attributes(roles, test_engine):
 
 def test_full_approval_lifecycle_as_the_runtime_role(approvals, validated, app_sessions, alice, bob):
     issued = approvals.issue(validated, user_id=alice, question="Which customers?", explanation="Lists customers.")
+    assert approvals.issue(validated, user_id=alice, question="Which customers?", explanation="Lists customers.",
+                           approval_id=issued.approval_id) == issued  # a repeated claim needs no extra privilege
     with pytest.raises(InvalidApprovalError):
         approvals.consume(issued.token, user_id=bob)
     consumed = approvals.consume(issued.token, user_id=alice)

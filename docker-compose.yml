@@ -1,6 +1,7 @@
 
-# LOCAL DEVELOPMENT ONLY: PostgreSQL for the app run from .venv, published on
-# 127.0.0.1:5433. The production-style stack is compose.prod.yaml (DEPLOYMENT.md).
+# LOCAL DEVELOPMENT ONLY: PostgreSQL and Redis for the app and the Celery worker,
+# which both run from .venv. Published on 127.0.0.1:5433 and 127.0.0.1:6380.
+# The production-style stack is compose.prod.yaml (DEPLOYMENT.md).
 services:
   db:
     image: postgres:18-alpine
@@ -18,6 +19,22 @@ services:
       - querymind_postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Celery broker and short-lived job records. Memory only: nothing is written
+  # to disk, and a restart just means asking the question again.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # Development only: no password, so reachable from this machine alone.
+    ports:
+      - "127.0.0.1:6380:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5

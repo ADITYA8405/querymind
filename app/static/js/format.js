@@ -162,6 +162,11 @@ const ERROR_GUIDE = {
   model_timeout: ["Language model timed out", "retry"],
   model_error: ["No proposal produced", "rephrase"],
   malformed_proposal: ["No proposal produced", "rephrase"],
+  generation_timeout: ["Generating the query took too long", "retry"],
+  proposal_queue_unavailable: ["Query generation unavailable", "retry"],
+  too_many_questions: ["Too many questions at once", "retry"],
+  proposal_not_found: ["Request no longer available", "retry"],
+  proposal_not_ready: ["Still generating", "retry"],
 
   execution_not_configured: ["Query execution not configured", null],
   timeout: ["Query timed out", "new_proposal"],

@@ -19,7 +19,7 @@ from app.api.routes import ui as ui_routes
 from app.api.routes.ui import CONTENT_SECURITY_POLICY, STATIC_DIR
 from app.core import config
 from app.main import app
-from tests.conftest import browser_client
+from tests.conftest import browser_client, missing_service
 
 ROOT = Path(__file__).resolve().parents[1]
 JS_DIR = STATIC_DIR / "js"
@@ -368,7 +368,7 @@ def test_javascript_unit_tests_pass():
     """tests/js with Node's built-in runner (no npm packages)."""
     node = shutil.which("node")
     if node is None:
-        pytest.skip("node is not installed; run `node --test \"tests/js/*.test.mjs\"` where it is")
+        missing_service("node is not installed; run `node --test \"tests/js/*.test.mjs\"` where it is")
     result = subprocess.run(
         [node, "--test", "tests/js/*.test.mjs"], cwd=ROOT, capture_output=True, text=True, timeout=120,
     )

@@ -49,9 +49,11 @@ except ImportError:
 # --------------------------------------------------------------------------
 
 class GeminiError(Exception):
-    """Base class. `retryable` tells the caller whether trying later may help."""
+    """Base class. `retryable` tells the caller whether trying later may help;
+    `code` is the stable, client-safe name of the failure (app/api/errors.py)."""
 
     retryable = False
+    code = "model_error"
 
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
@@ -61,27 +63,34 @@ class GeminiError(Exception):
 class GeminiConfigurationError(GeminiError):
     """Gemini is not configured (e.g. GEMINI_API_KEY is missing)."""
 
+    code = "model_not_configured"
+
 
 class GeminiAuthenticationError(GeminiError):
     """The API key was rejected or lacks permission."""
+
+    code = "model_not_configured"
 
 
 class GeminiRateLimitError(GeminiError):
     """Rate limit or quota exhausted (HTTP 429)."""
 
     retryable = True
+    code = "model_rate_limited"
 
 
 class GeminiTimeoutError(GeminiError):
     """The request did not complete in time."""
 
     retryable = True
+    code = "model_timeout"
 
 
 class GeminiUnavailableError(GeminiError):
     """Temporary provider or network failure (5xx, connection errors)."""
 
     retryable = True
+    code = "model_unavailable"
 
 
 class GeminiRequestError(GeminiError):
