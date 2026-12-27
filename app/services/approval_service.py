@@ -16,6 +16,11 @@ the stored record, so a token for another approval, a different key, or a
 record whose owner, SQL, limit, tables, nonce or expiry was changed are all
 refused. v1 tokens (before approvals had owners) are not accepted at all.
 
+Issuing is repeatable: with an approval_id that is already stored, issue()
+signs the stored record again, which gives the same token, so a caller whose
+first attempt was lost gets that approval back and never a second one. It is
+refused unless owner, SQL, limit and tables are the same.
+
 Ownership: only the user who received the approval can consume it. The row is
 selected and locked with `id = :id AND user_id = :user`, so another user's
 approval is never even locked, let alone consumed: a copied token used by
@@ -46,7 +51,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import DateTime, func, insert, select, update
+from sqlalchemy import DateTime, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -235,21 +241,23 @@ class ApprovalService:
         """Raise ApprovalConfigError unless a usable signing secret is set."""
         self._key()
 
-    def issue(self, validated: ValidatedQuery, *, user_id: uuid.UUID, question: str, explanation: str) -> IssuedApproval:
+    def issue(self, validated: ValidatedQuery, *, user_id: uuid.UUID, question: str, explanation: str,
+              approval_id: uuid.UUID | None = None) -> IssuedApproval:
+        """Store an approval and return its token. The same `approval_id` always
+        means the same approval, however often or concurrently it is issued."""
         if type(validated) is not ValidatedQuery:
             raise TypeError("Only a ValidatedQuery can be approved.")
         _check_user_id(user_id)
         key = self._key()
-        approval_id = uuid.uuid4()
-        nonce = _b64(secrets.token_bytes(32))
+        approval_id = approval_id or uuid.uuid4()
         try:
             with self._session_factory() as session, session.begin():
-                expires_at = session.execute(
+                stored = session.execute(
                     insert(QueryApproval)
                     .values(
                         id=approval_id,
                         user_id=user_id,
-                        nonce=nonce,
+                        nonce=_b64(secrets.token_bytes(32)),
                         sql=validated.sql,
                         row_limit=validated.row_limit,
                         tables=list(validated.tables),
@@ -259,8 +267,23 @@ class ApprovalService:
                         # Database clock, like the expiry check in consume().
                         expires_at=_db_now() + timedelta(seconds=self._ttl),
                     )
-                    .returning(QueryApproval.expires_at)
-                ).scalar_one()
+                    # Waits for a concurrent insert of the same id to commit.
+                    .on_conflict_do_nothing(index_elements=[QueryApproval.id])
+                    .returning(QueryApproval.nonce, QueryApproval.expires_at)
+                ).one_or_none()
+                if stored is None:  # issued before
+                    stored = session.execute(
+                        select(QueryApproval.nonce, QueryApproval.expires_at).where(
+                            QueryApproval.id == approval_id,
+                            QueryApproval.user_id == user_id,
+                            QueryApproval.sql == validated.sql,
+                            QueryApproval.row_limit == validated.row_limit,
+                            QueryApproval.tables == list(validated.tables),
+                        )
+                    ).one_or_none()
+                    if stored is None:
+                        logger.warning("Approval %s not issued again: it differs from the stored one", approval_id)
+                        raise ApprovalRevalidationError()
         except SQLAlchemyError as exc:
             # Type only: the exception text would include the SQL being stored.
             logger.error("Could not store approval %s: %s", approval_id, type(exc).__name__)
@@ -270,14 +293,14 @@ class ApprovalService:
             key,
             approval_id=approval_id,
             user_id=user_id,
-            nonce=nonce,
+            nonce=stored.nonce,
             sql=validated.sql,
             row_limit=validated.row_limit,
-            expires_at=expires_at,
+            expires_at=stored.expires_at,
             tables=validated.tables,
         )
         logger.info("Approval %s issued to user %s", approval_id, user_id)
-        return IssuedApproval(approval_id, _format_token(approval_id, signature), expires_at)
+        return IssuedApproval(approval_id, _format_token(approval_id, signature), stored.expires_at)
 
     def consume(self, token: object, *, user_id: uuid.UUID) -> ConsumedApproval:
         """Verify the token against its stored record and mark it used, atomically.

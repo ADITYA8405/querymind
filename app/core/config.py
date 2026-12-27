@@ -1,4 +1,5 @@
 import os
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL
@@ -268,6 +269,40 @@ QUERY_APPROVAL_TTL_SECONDS = parse_int_setting(
     os.getenv("QUERY_APPROVAL_TTL_SECONDS"),
     name="QUERY_APPROVAL_TTL_SECONDS", default=600, minimum=60, maximum=3600,
 )
+
+
+# --------------------------------------------------------------------------
+# Background SQL generation (app/worker, app/services/proposal_jobs.py)
+# --------------------------------------------------------------------------
+# Redis carries the Celery queue and the short-lived job records. The defaults
+# are the development container in docker-compose.yml.
+REDIS_HOST = _setting("REDIS_HOST") or "127.0.0.1"
+REDIS_PORT = parse_int_setting(
+    os.getenv("REDIS_PORT"), name="REDIS_PORT", default=6380, minimum=1, maximum=65535,
+)
+REDIS_PASSWORD = _setting("REDIS_PASSWORD")  # never logged
+
+
+def redis_url() -> str:
+    """The Redis URL, with the password escaped. Never log it."""
+    credentials = f":{quote(REDIS_PASSWORD, safe='')}@" if REDIS_PASSWORD else ""
+    return f"redis://{credentials}{REDIS_HOST}:{REDIS_PORT}/0"
+
+
+# Each limit leaves room for the one before it: a Gemini call gives up after 30
+# seconds (app/ai/gemini_provider.py), then Celery interrupts the task (soft
+# limit), then it kills the worker process (hard limit).
+GENERATION_SOFT_LIMIT_SECONDS = 35
+GENERATION_HARD_LIMIT_SECONDS = 45
+# A job no worker has picked up by then is reported as failed and never run.
+GENERATION_QUEUE_LIMIT_SECONDS = 45
+# Redis deletes a job this long after its last change, claimed or not.
+PROPOSAL_JOB_TTL_SECONDS = 300
+# Unfinished jobs one sign-in session may have. The queue is first come, first
+# served, with two Gemini calls at a time (compose.prod.yaml). With 3 jobs of
+# someone else ahead of it, a question still starts after one round of calls (35
+# seconds at most), before its own 45 run out. With 4 it might not.
+MAX_UNFINISHED_JOBS_PER_SESSION = 3
 
 
 # --------------------------------------------------------------------------

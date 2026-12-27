@@ -1,6 +1,7 @@
 // QueryMind page controller.
 //
-// Flow: question -> POST /queries/proposals -> (clarification | proposal)
+// Flow: question -> requestProposal(): a background job that api.js starts,
+//       polls and claims -> (clarification | proposal)
 //       -> explicit "Approve and run" -> POST /queries/executions -> results.
 //
 // Security rules this file follows:
@@ -94,7 +95,7 @@ const LOGIN_PATH = "/login";
 
 const state = {
   busy: false,
-  proposalAbort: null, // AbortController of an in-flight proposal request
+  proposalAbort: null, // AbortController of the proposal being generated
   proposal: null, // { token, sql, question, expiresAtMs, clockOffset, historyId, executed }
   lastQuestion: "",
   countdownTimer: null,
@@ -246,13 +247,13 @@ async function submitQuestion(rawQuestion) {
   clearProposal();
   show(ui.clarificationCard, false);
   show(ui.resultsCard, false);
-  setStatus("info", "Generating a SQL query…", "The language model is drafting a query. The server will check it before you see it.");
+  showGenerationStatus("processing");
 
   const controller = new AbortController();
   state.proposalAbort = controller;
   setBusy(true, "proposal");
   try {
-    const proposal = await requestProposal(question, limit, { signal: controller.signal });
+    const proposal = await requestProposal(question, limit, { signal: controller.signal, onStatus: showGenerationStatus });
     if (proposal.status === "clarification_required") {
       showClarification(question, proposal);
     } else {
@@ -270,6 +271,17 @@ async function submitQuestion(rawQuestion) {
     setBusy(false);
     renderHistory();
   }
+}
+
+const GENERATION_STATUS = {
+  pending: ["Your question is in the queue…", "Other questions are being answered first. This page updates by itself."],
+  processing: ["Generating a SQL query…", "The language model is drafting a query. The server will check it before you see it."],
+};
+
+/** Update the message only when it changes, so screen readers do not repeat it at every poll. */
+function showGenerationStatus(status) {
+  const [title, message] = GENERATION_STATUS[status];
+  if (ui.status.querySelector(".fw-semibold")?.textContent !== title) setStatus("info", title, message);
 }
 
 function showClarification(question, proposal) {

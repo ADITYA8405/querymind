@@ -7,6 +7,7 @@
 !migrations/
 !alembic.ini
 !requirements.txt
+!constraints.txt
 
 # Never sent to the builder, even if they appear under an allowed directory.
 **/.env

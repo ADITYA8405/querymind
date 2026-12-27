@@ -3,6 +3,8 @@ QueryWorkflow -> SqlValidator -> ApprovalService -> QueryExecutor (throwaway
 read-only role, querymind_test).
 
 Gemini is a FakeProvider returning hand-written proposals: no SDK, no network.
+Redis is an in-process fake and no Celery worker runs: by default a job is
+generated the moment it is queued; tests of the time in between use `queued`.
 """
 
 import json
@@ -32,13 +34,21 @@ from app.models import Base
 from app.models.internal import INTERNAL_SCHEMA, InternalBase, QueryApproval
 from app.schemas.query_workflow import json_value
 from app.services import approval_service as aps
-from app.services.approval_service import ApprovalAlreadyUsedError, ApprovalService, load_signing_key, sign_approval
+from app.services.approval_service import (
+    ApprovalAlreadyUsedError,
+    ApprovalService,
+    ApprovalStoreError,
+    load_signing_key,
+    sign_approval,
+)
 from app.services.business_context import BusinessContext
+from app.services.proposal_jobs import ProposalJobs, ProposalQueueError
 from app.services.query_executor import QueryExecutor, create_query_engine
 from app.services.query_workflow import QueryWorkflow
 from app.services.question_service import QuestionService
 from app.services.schema_service import SchemaService
 from app.services.sql_validator import SqlValidationError, SqlValidator, ValidatedQuery
+from app.worker.tasks import run_generation
 from tests.conftest import TEST_ORIGIN, assert_test_database, browser_client, insert_user
 from tests.gemini_fakes import FakeProvider, clarification_proposal, ready_proposal
 
@@ -75,21 +85,44 @@ def executor_calls(monkeypatch):
 
 
 @pytest.fixture
-def build(seeded, approval_secret, query_engine):
+def build(seeded, approval_secret, query_engine, fake_redis):
     """Builds a workflow over the test database for a canned Gemini answer."""
 
-    def make(proposal, *, executor_provider=None, validator_factory=None):
+    def make(proposal, *, executor_provider=None, validator_factory=None, enqueue=None):
         provider = FakeProvider(proposal)
+        jobs = ProposalJobs(fake_redis)
+
+        def generate_now(task_id):
+            run_generation(task_id, jobs, QuestionService(provider=provider))
+
         kwargs = {}
         if validator_factory is not None:
             kwargs["validator_factory"] = validator_factory
         workflow = QueryWorkflow(
-            question_service=QuestionService(provider=provider),
+            jobs=jobs,
+            enqueue=enqueue or generate_now,
             approvals=ApprovalService(seeded),
             executor_provider=executor_provider or (lambda: QueryExecutor(query_engine)),
             **kwargs,
         )
         return workflow, provider
+
+    return make
+
+
+@pytest.fixture
+def queued(build, fake_redis):
+    """Like build, but jobs wait in the queue until run_worker() is called."""
+
+    def make(proposal, **kwargs):
+        waiting = []
+        workflow, provider = build(proposal, enqueue=waiting.append, **kwargs)
+
+        def run_worker():
+            while waiting:
+                run_generation(waiting.pop(0), ProposalJobs(fake_redis), QuestionService(provider=provider))
+
+        return workflow, provider, run_worker
 
     return make
 
@@ -109,8 +142,23 @@ class _Api:
         app.dependency_overrides[get_query_workflow] = lambda: workflow
         return self
 
-    def propose(self, question="Show me customers", **extra):
+    def submit(self, question="Show me customers", **extra):
         return self.client.post("/queries/proposals", json={"question": question, **extra})
+
+    def status(self, task_id):
+        return self.client.get(f"/queries/proposals/{task_id}")
+
+    def claim(self, task_id):
+        return self.client.post(f"/queries/proposals/{task_id}/claim")
+
+    def cancel(self, task_id):
+        return self.client.delete(f"/queries/proposals/{task_id}")
+
+    def propose(self, question="Show me customers", **extra):
+        """What the page does: submit, then claim the finished job. A refused
+        submission is returned as it is."""
+        submitted = self.submit(question, **extra)
+        return self.claim(submitted.json()["task_id"]) if submitted.status_code == 202 else submitted
 
     def run(self, token, **extra):
         return self.client.post("/queries/executions", json={"approval_token": token, **extra})
@@ -309,6 +357,294 @@ def test_proposal_request_rejects_unknown_fields(api, build):
     workflow, provider = build(ready_proposal(CUSTOMERS_SQL))
     response = api.use(workflow).propose(sql="SELECT 1")
     assert response.status_code == 422 and provider.calls == []
+
+
+# ------------------------------------------------------------ background generation
+
+
+def submitted(api, workflow, *args, **extra):
+    response = api.use(workflow).submit(*args, **extra)
+    assert response.status_code == 202, response.text
+    return response.json()["task_id"]
+
+
+def test_job_goes_from_pending_to_completed_and_gives_one_approval(queued, api, seeded):
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+
+    response = api.use(workflow).submit()
+
+    assert response.status_code == 202 and set(response.json()) == {"task_id"}
+    task_id = response.json()["task_id"]
+    assert provider.calls == []  # answered before Gemini was asked
+    assert api.status(task_id).json() == {"task_id": task_id, "status": "pending"}
+    early = api.claim(task_id)
+    assert (early.status_code, error_of(early)) == (409, "proposal_not_ready")
+
+    run_worker()
+    for _ in range(2):  # looking changes nothing
+        assert api.status(task_id).json()["status"] == "completed"
+    assert approval_rows(seeded) == []  # no approval until the browser claims the job
+
+    claimed = api.claim(task_id)
+    assert claimed.status_code == 200 and claimed.json()["status"] == "ready"
+    assert api.run(claimed.json()["approval_token"]).status_code == 200
+    again = api.claim(task_id)  # the same approval, which stays used
+    assert again.json() == claimed.json()
+    assert error_of(api.run(again.json()["approval_token"])) == "approval_already_used"
+    assert len(approval_rows(seeded)) == 1 and len(provider.calls) == 1
+
+
+def test_failed_job_says_so_and_the_question_can_be_asked_again(queued, api):
+    workflow, provider, run_worker = queued(GeminiUnavailableError("detail-xyz"))
+    task_id = submitted(api, workflow)
+    run_worker()
+
+    assert api.status(task_id).json()["status"] == "failed"
+    for _ in range(2):
+        assert error_of(api.claim(task_id)) == "model_unavailable"
+
+    provider.result = ready_proposal(CUSTOMERS_SQL)
+    retry = submitted(api, workflow)
+    run_worker()
+    assert retry != task_id and api.claim(retry).status_code == 200
+
+
+def test_job_nobody_picks_up_in_time_fails_and_never_runs(queued, api, fake_redis):
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    fake_redis.hincrbyfloat(f"querymind:proposal:{task_id}", "since", -config.GENERATION_QUEUE_LIMIT_SECONDS - 1)
+
+    assert api.status(task_id).json()["status"] == "failed"
+    run_worker()  # a worker that comes back later
+    assert provider.calls == []
+    response = api.claim(task_id)
+    assert (response.status_code, error_of(response)) == (504, "generation_timeout")
+
+
+def test_the_same_question_in_two_tabs_is_two_independent_jobs(queued, api):
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    first, second = submitted(api, workflow), submitted(api, workflow)
+    assert first != second
+
+    assert api.cancel(first).status_code == 204
+    assert api.status(second).json()["status"] == "pending"  # the other tab's job is untouched
+    third = submitted(api, workflow)  # asked again right after cancelling
+    assert third not in (first, second)
+    run_worker()
+
+    assert len(provider.calls) == 2  # not the cancelled one
+    approvals = {api.claim(task_id).json()["approval_id"] for task_id in (second, third)}
+    assert len(approvals) == 2
+
+
+def test_session_with_too_many_unfinished_questions_is_told_to_wait(queued, api, other_user):
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    tasks = [submitted(api, workflow) for _ in range(config.MAX_UNFINISHED_JOBS_PER_SESSION)]
+
+    refused = api.submit()
+    assert (refused.status_code, error_of(refused)) == (429, "too_many_questions")
+    assert "3 questions" in refused.json()["error"]["message"]
+    submitted(other_user, workflow)  # nobody else is affected
+
+    api.cancel(tasks[0])
+    submitted(api, workflow)  # cancelling makes room at once
+    assert api.submit().status_code == 429
+    run_worker()
+    submitted(api, workflow)  # so does finishing, claimed or not
+    assert len(provider.calls) == config.MAX_UNFINISHED_JOBS_PER_SESSION + 1
+
+
+def test_cancelled_job_is_gone_and_never_reaches_gemini(queued, api):
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+
+    assert api.cancel(task_id).status_code == 204
+    assert api.cancel(task_id).status_code == 204  # nothing left to cancel is not an error
+    run_worker()
+
+    assert provider.calls == []
+    assert error_of(api.status(task_id)) == error_of(api.claim(task_id)) == "proposal_not_found"
+
+
+def test_jobs_belong_to_the_session_that_submitted_them(queued, api, other_user, seeded):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    run_worker()
+
+    second_browser = browser_client(app)  # the same user, signed in again
+    assert second_browser.login("alice@example.com").status_code == 200
+    unknown = "00000000-0000-4000-8000-000000000000"
+    for stranger in (other_user, _Api(second_browser, api.user_id)):
+        for call in (stranger.status, stranger.claim):
+            refused, missing = call(task_id), call(unknown)
+            assert (refused.status_code, refused.json()) == (404, missing.json())  # no hint that it exists
+        assert stranger.cancel(task_id).status_code == stranger.cancel(unknown).status_code == 204
+    assert approval_rows(seeded) == []
+    assert api.claim(task_id).status_code == 200  # still there for its owner
+
+
+def test_job_endpoints_need_a_live_session_csrf_token_and_origin(queued, api):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    run_worker()
+
+    real, api.client.csrf_token = api.client.csrf_token, None
+    assert api.status(task_id).status_code == 200  # reading needs only the session
+    for refused in (api.claim(task_id), api.cancel(task_id)):
+        assert (refused.status_code, error_of(refused)) == (403, "csrf_failed")
+    api.client.csrf_token = real
+    url = f"/queries/proposals/{task_id}"
+    evil = {"Origin": "https://evil.example"}
+    for refused in (api.client.post(f"{url}/claim", headers=evil), api.client.delete(url, headers=evil)):
+        assert (refused.status_code, error_of(refused)) == (403, "origin_not_allowed")
+
+    with browser_client(app) as anonymous:
+        for refused in (anonymous.get(url), anonymous.post(f"{url}/claim"), anonymous.delete(url)):
+            assert (refused.status_code, error_of(refused)) == (401, "not_authenticated")
+    assert api.status(task_id).json()["status"] == "completed"  # none of that touched the job
+
+
+def test_session_that_ends_during_generation_cannot_collect_the_result(queued, api, seeded):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    cookies = dict(api.client.cookies)
+    assert api.post("/auth/logout").status_code == 204
+    run_worker()
+
+    api.client.cookies.update(cookies)  # the old cookie, replayed
+    for refused in (api.status(task_id), api.claim(task_id)):
+        assert (refused.status_code, error_of(refused)) == (401, "session_expired")
+    assert api.client.login("alice@example.com").status_code == 200
+    assert error_of(api.claim(task_id)) == "proposal_not_found"
+    assert approval_rows(seeded) == []
+
+
+def test_concurrent_claims_create_one_approval(queued, api, seeded):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    run_worker()
+    with seeded() as session:
+        session_id = session.scalar(text(f"SELECT id FROM {INTERNAL_SCHEMA}.user_sessions"))
+    barrier, outcomes = threading.Barrier(5), []
+
+    def attempt():
+        barrier.wait()
+        try:
+            outcomes.append(workflow.claim(task_id, session_id=session_id, user_id=api.user_id).approval_token)
+        except Exception as exc:  # noqa: BLE001
+            outcomes.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=attempt) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert len(outcomes) == 5 and len(set(outcomes)) == 1  # everyone got the same approval
+    assert len(approval_rows(seeded)) == 1
+    assert api.run(outcomes[0]).status_code == 200
+    assert error_of(api.run(outcomes[0])) == "approval_already_used"
+
+
+@pytest.mark.parametrize("stored_first", [False, True], ids=["nothing-stored", "stored-but-reply-lost"])
+def test_database_error_during_a_claim_does_not_lose_the_answer(queued, api, seeded, monkeypatch, stored_first):
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    run_worker()
+    issue = ApprovalService.issue
+
+    def fail_once(self, *args, **kwargs):
+        monkeypatch.setattr(ApprovalService, "issue", issue)
+        if stored_first:
+            issue(self, *args, **kwargs)
+        raise ApprovalStoreError()
+
+    monkeypatch.setattr(ApprovalService, "issue", fail_once)
+    failed = api.claim(task_id)
+    assert (failed.status_code, error_of(failed)) == (503, "approval_store_unavailable")
+
+    claimed = api.claim(task_id)
+    assert claimed.status_code == 200 and api.run(claimed.json()["approval_token"]).status_code == 200
+    assert len(approval_rows(seeded)) == 1 and len(provider.calls) == 1  # Gemini was not asked again
+
+
+def test_job_changed_after_its_claim_cannot_reuse_the_approval(queued, api, seeded, fake_redis):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    run_worker()
+    assert api.claim(task_id).status_code == 200
+    fake_redis.hset(f"querymind:proposal:{task_id}", "proposal", json.dumps(ready_proposal("SELECT id FROM orders")))
+
+    changed = api.claim(task_id)
+    assert (changed.status_code, error_of(changed)) == (409, "approval_no_longer_valid")
+    assert len(approval_rows(seeded)) == 1
+
+
+def test_unavailable_queue_is_a_503_and_leaves_no_job(build, api, fake_redis):
+    def refuse(task_id):
+        raise ProposalQueueError()
+
+    workflow, provider = build(ready_proposal(CUSTOMERS_SQL), enqueue=refuse)
+    response = api.use(workflow).submit()
+    assert (response.status_code, error_of(response)) == (503, "proposal_queue_unavailable")
+    assert fake_redis.keys("querymind:proposal:*") == []
+
+    fake_redis.connection_pool.connection_kwargs["server"].connected = False
+    response = api.submit()
+    assert (response.status_code, error_of(response)) == (503, "proposal_queue_unavailable")
+    assert provider.calls == []
+
+
+def test_retry_after_a_failed_submission_never_attaches_to_the_dead_job(queued, build, api, fake_redis):
+    server = fake_redis.connection_pool.connection_kwargs["server"]
+
+    def redis_goes_down(task_id):
+        server.connected = False  # so removing the job fails as well
+        raise ProposalQueueError()
+
+    api.use(build(ready_proposal(CUSTOMERS_SQL), enqueue=redis_goes_down)[0])
+    failed = api.submit()
+    assert (failed.status_code, error_of(failed)) == (503, "proposal_queue_unavailable")
+    server.connected = True
+    [dead] = [key.rsplit(":", 1)[1] for key in fake_redis.keys("querymind:proposal:*")]  # left behind, never queued
+
+    workflow, provider, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    retry = submitted(api, workflow)
+    assert retry != dead
+    run_worker()
+    assert api.claim(retry).json()["status"] == "ready" and len(provider.calls) == 1
+
+
+def test_sql_changed_in_redis_is_validated_like_any_other(queued, api, seeded, fake_redis):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+    run_worker()
+    fake_redis.hset(f"querymind:proposal:{task_id}", "proposal", json.dumps(ready_proposal("DELETE FROM customers")))
+
+    response = api.claim(task_id)
+
+    assert (response.status_code, error_of(response)) == (422, "forbidden_operation")
+    assert approval_rows(seeded) == []
+
+
+def test_redis_never_holds_credentials(queued, api, fake_redis, approval_secret):
+    workflow, _, run_worker = queued(ready_proposal(CUSTOMERS_SQL))
+    task_id = submitted(api, workflow)
+
+    def everything():
+        return repr([(k, fake_redis.hgetall(k) if fake_redis.type(k) == "hash" else fake_redis.smembers(k))
+                     for k in fake_redis.keys()])
+
+    seen = everything()
+    run_worker()
+    seen += everything()
+    token = api.claim(task_id).json()["approval_token"]
+    seen += everything()
+
+    assert CUSTOMERS_SQL in seen  # the dumps are not empty
+    for secret in (*dict(api.client.cookies).values(), api.client.csrf_token, token, token.rsplit(".", 1)[1],
+                   approval_secret, "alice@example.com"):
+        assert secret not in seen
+    assert all(0 < fake_redis.ttl(k) <= config.PROPOSAL_JOB_TTL_SECONDS for k in fake_redis.keys())
 
 
 # ------------------------------------------------------------ executions

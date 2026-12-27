@@ -9,9 +9,10 @@
 # OWNER_DB_USER, APP_DB_USER and QUERY_DB_USER must be querymind_owner,
 # querymind_app and querymind_readonly (the role scripts' fixed names).
 #
-# Not the development stack: docker-compose.yml runs only PostgreSQL for local
-# work and publishes it on 127.0.0.1:5433. Here PostgreSQL publishes no port at
-# all and is reachable only from the application over a private network.
+# Not the development stack: docker-compose.yml runs only PostgreSQL and Redis
+# for local work and publishes them on loopback. Here neither publishes a port:
+# PostgreSQL is reachable only from the application, and Redis only from the
+# application and the worker, over two separate private networks.
 #
 # Nothing here runs migrations, role scripts or account creation: those are
 # explicit operator steps. No TLS is configured: the application listens on
@@ -44,15 +45,89 @@ services:
     stop_grace_period: 60s  # time for a clean PostgreSQL shutdown checkpoint
     shm_size: 256mb
 
+  # Celery broker and short-lived job records (questions and proposed SQL, for
+  # a few minutes). Memory only: nothing is written to disk.
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    # noeviction: when full, refuse new jobs instead of dropping queued ones.
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --save "" --appendonly no
+        --maxmemory 64mb --maxmemory-policy noeviction
+        --requirepass "$$REDIS_PASSWORD"
+    networks:
+      - queue
+    # No "ports:": Redis is never published on the host.
+    read_only: true
+    tmpfs:
+      - /data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Asks Gemini for SQL proposals in the background (app/worker). Never runs SQL.
+  worker:
+    image: querymind:${QUERYMIND_TAG:-prod}  # built by the app service
+    restart: unless-stopped
+    init: true
+    depends_on:
+      redis:
+        condition: service_healthy
+        restart: false
+    # Two Gemini calls at a time, in two processes.
+    command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment:
+      # Everything the worker gets: no database, approval or sign-in settings.
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+    networks:
+      - queue    # Redis; not on "backend", so it cannot reach PostgreSQL
+      - egress   # outbound HTTPS to the Gemini API
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:  # replaces the image's check, which expects the web server
+      test: ["CMD-SHELL", "celery -A app.worker.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 60s  # > the 45 s hard limit: a running task may finish
+
   app:
     build:
       context: .
       dockerfile: Dockerfile
-    image: querymind:prod
+    image: querymind:${QUERYMIND_TAG:-prod}  # a tag per release makes rolling back possible (DEPLOYMENT.md)
     restart: unless-stopped
     init: true  # small init as PID 1: forwards SIGTERM, reaps child processes
     depends_on:
       db:
+        condition: service_healthy
+        restart: false
+      # Checked by "up" only. Asking questions needs Redis, so a deployment with a
+      # broken Redis stops here instead of looking healthy. A running app survives
+      # losing Redis: only new questions fail (503) until it is back.
+      redis:
         condition: service_healthy
         restart: false
     environment:
@@ -77,9 +152,10 @@ services:
       QUERY_WORK_MEM_KB: ${QUERY_WORK_MEM_KB:-}
       QUERY_TEMP_FILE_LIMIT_KB: ${QUERY_TEMP_FILE_LIMIT_KB:-}
       MAX_RESULT_ROWS: ${MAX_RESULT_ROWS:-}
-      # Gemini.
-      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY}
-      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      # Background generation. The Gemini key goes to the worker only.
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
       # Approvals and sign-in.
       QUERY_APPROVAL_SECRET: ${QUERY_APPROVAL_SECRET:?set QUERY_APPROVAL_SECRET}
       QUERY_APPROVAL_TTL_SECONDS: ${QUERY_APPROVAL_TTL_SECONDS:-}
@@ -96,7 +172,8 @@ services:
       - "127.0.0.1:${QUERYMIND_HTTP_PORT:-8080}:8000"
     networks:
       - backend   # PostgreSQL
-      - egress    # published port and outbound HTTPS to the Gemini API
+      - queue     # Redis
+      - egress    # published port (an internal network cannot publish one)
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -115,6 +192,8 @@ services:
 networks:
   backend:
     internal: true  # no route out of this network; not reachable from the host
+  queue:
+    internal: true
   egress: {}
 
 volumes:

@@ -9,6 +9,8 @@ from app.services.schema_service import SchemaService, get_schema_service
 class MalformedProposalError(Exception):
     """The model answered, but not with a valid, consistent SqlProposal."""
 
+    code = "malformed_proposal"
+
 
 class QuestionService:
     def __init__(

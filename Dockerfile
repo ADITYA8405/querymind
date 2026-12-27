@@ -17,7 +17,7 @@ ENV PIP_NO_CACHE_DIR=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 RUN python -m venv /opt/venv
-COPY requirements.txt /tmp/requirements.txt
+COPY requirements.txt constraints.txt /tmp/
 # Wheels only: no compilers in the image, and no package builds from source.
 RUN /opt/venv/bin/pip install --only-binary=:all: -r /tmp/requirements.txt
 

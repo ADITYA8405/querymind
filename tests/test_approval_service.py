@@ -17,12 +17,13 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core import config
-from app.models.internal import QueryApproval
+from app.models.internal import INTERNAL_SCHEMA, QueryApproval
 from app.services import approval_service as aps
 from app.services.approval_service import (
     ApprovalAlreadyUsedError,
     ApprovalConfigError,
     ApprovalExpiredError,
+    ApprovalRevalidationError,
     ApprovalService,
     ApprovalStoreError,
     InvalidApprovalError,
@@ -108,6 +109,30 @@ def test_every_issue_has_a_unique_id_nonce_and_token(approvals, validated, sessi
     assert len({i.approval_id for i in issued}) == 5
     assert len({i.token for i in issued}) == 5
     assert len({record(session_factory, i.approval_id).nonce for i in issued}) == 5
+
+
+def test_issuing_the_same_approval_again_returns_the_same_token(approvals, validated, session_factory, alice):
+    again = {"user_id": alice, "question": "q", "explanation": "e", "approval_id": uuid.uuid4()}
+    first = approvals.issue(validated, **again)
+    assert approvals.issue(validated, **again) == first
+    with session_factory() as session:
+        assert session.scalar(text(f"SELECT count(*) FROM {INTERNAL_SCHEMA}.query_approvals")) == 1
+
+    approvals.consume(first.token, user_id=alice)
+    assert approvals.issue(validated, **again) == first  # and it stays used
+    with pytest.raises(ApprovalAlreadyUsedError):
+        approvals.consume(first.token, user_id=alice)
+
+
+def test_an_approval_is_never_issued_again_for_anything_else(approvals, validated, session_factory, alice, bob):
+    approval_id = uuid.uuid4()
+    approvals.issue(validated, user_id=alice, question="q", explanation="e", approval_id=approval_id)
+    other_sql = SqlValidator(max_rows=10).validate("SELECT id FROM orders")
+    other_limit = SqlValidator(max_rows=5).validate(SQL)
+    for query, user in ((validated, bob), (other_sql, alice), (other_limit, alice)):
+        with pytest.raises(ApprovalRevalidationError):
+            approvals.issue(query, user_id=user, question="q", explanation="e", approval_id=approval_id)
+    assert record(session_factory, approval_id).sql == validated.sql
 
 
 def test_only_a_validated_query_can_be_issued(approvals):
